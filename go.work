@@ -1,0 +1,9 @@
+go 1.26.0
+
+use (
+	./app
+	./core
+	./extras
+)
+
+replace github.com/pion/dtls/v3 => ./extras/third_party/pion-dtls

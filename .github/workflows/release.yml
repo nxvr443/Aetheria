@@ -1,0 +1,109 @@
+name: Build & Release Aetheria
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish as official GitHub Release'
+        required: false
+        type: boolean
+        default: false
+      tag_name:
+        description: 'Custom Release Tag (e.g. v2.0.0)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[build]') ||
+      contains(github.event.head_commit.message, '[release]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            out: aetheria-linux-amd64
+          - goos: linux
+            goarch: arm64
+            out: aetheria-linux-arm64
+          - goos: linux
+            goarch: arm
+            goarm: '7'
+            out: aetheria-linux-arm
+          - goos: windows
+            goarch: amd64
+            out: aetheria-windows-amd64.exe
+          - goos: windows
+            goarch: arm64
+            out: aetheria-windows-arm64.exe
+          - goos: darwin
+            goarch: amd64
+            out: aetheria-darwin-amd64
+          - goos: darwin
+            goarch: arm64
+            out: aetheria-darwin-arm64
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: true
+
+      - name: Compile Binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+          CGO_ENABLED: '0'
+        run: |
+          VERSION="${{ github.ref_name }}"
+          if [ -n "${{ inputs.tag_name }}" ]; then
+            VERSION="${{ inputs.tag_name }}"
+          elif [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
+            VERSION="v2.0.0"
+          fi
+          PKG="github.com/apernet/hysteria/app/v2/cmd"
+          LDFLAGS="-s -w -X $PKG.appVersion=$VERSION -X $PKG.appType=release -X $PKG.appPlatform=${{ matrix.goos }} -X $PKG.appArch=${{ matrix.goarch }}"
+          go build -trimpath -ldflags="$LDFLAGS" -o "${{ matrix.out }}" ./app
+          sha256sum "${{ matrix.out }}" > "${{ matrix.out }}.sha256"
+
+      - name: Upload Artifact (Internal)
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: ${{ matrix.out }}
+          path: ${{ matrix.out }}*
+          retention-days: 1
+
+      - name: Attach Binary to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          contains(github.event.head_commit.message, '[release]') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (inputs.tag_name != '' && inputs.tag_name || 'v2.0.0') }}
+          name: Aetheria Stealth QUIC ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (inputs.tag_name != '' && inputs.tag_name || 'v2.0.0') }}
+          files: |
+            ${{ matrix.out }}
+            ${{ matrix.out }}.sha256
+          draft: false
+          prerelease: false
