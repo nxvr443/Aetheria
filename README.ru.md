@@ -131,7 +131,7 @@ bot:
 
 ## Клиенты
 
-- **Android ([`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A))**: Kotlin + Jetpack Compose с userspace TUN-стеком gVisor *(появится немного позже)*.
+- **Android ([`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A))**: Kotlin + Jetpack Compose с userspace TUN-стеком gVisor.
 - **Windows GUI ([`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W))**: десктопный клиент на Wails с режимами TUN и системного прокси *(появится немного позже)*.
 - **CLI**: бинарник на Go из этого же репозитория для Linux, Windows и macOS.
 
