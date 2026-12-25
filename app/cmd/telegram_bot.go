@@ -245,9 +245,8 @@ func (b *TelegramBot) BuildLink(password string, clientName string) (link string
 	var params []string
 	if b.cfg.CertPinSHA != "" {
 		params = append(params, "pinSHA256="+b.cfg.CertPinSHA)
-	} else {
-		params = append(params, "insecure=1")
 	}
+	params = append(params, "insecure=1")
 	if sni != "" {
 		params = append(params, "sni="+url.QueryEscape(sni))
 	}
