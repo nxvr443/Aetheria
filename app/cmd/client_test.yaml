@@ -114,3 +114,4 @@ tun:
     ipv6: [ "2000::/3" ]
     ipv4Exclude: [ 192.0.2.1/32 ]
     ipv6Exclude: [ "2001:db8::1/128" ]
+    excludeProcess: [ "example.exe" ]

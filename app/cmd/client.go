@@ -228,8 +228,9 @@ type tunConfig struct {
 		Strict      bool     `mapstructure:"strict"`
 		IPv4        []string `mapstructure:"ipv4"`
 		IPv6        []string `mapstructure:"ipv6"`
-		IPv4Exclude []string `mapstructure:"ipv4Exclude"`
-		IPv6Exclude []string `mapstructure:"ipv6Exclude"`
+		IPv4Exclude    []string `mapstructure:"ipv4Exclude"`
+		IPv6Exclude    []string `mapstructure:"ipv6Exclude"`
+		ExcludeProcess []string `mapstructure:"excludeProcess"`
 	} `mapstructure:"route"`
 }
 
@@ -1249,6 +1250,7 @@ func newTUNServer(config tunConfig, c client.Client) (*tun.Server, error) {
 		if err != nil {
 			return nil, err
 		}
+		server.ExcludeProcess = config.Route.ExcludeProcess
 	}
 	return server, nil
 }

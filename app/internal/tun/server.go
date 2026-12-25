@@ -49,6 +49,15 @@ type Server struct {
 	Inet4RouteExcludeAddress []netip.Prefix
 	Inet6RouteExcludeAddress []netip.Prefix
 
+	// ExcludeProcess lists process executable names or full paths whose
+	// connections (including child processes) bypass the proxy and are
+	// forwarded directly over the default physical interface.
+	ExcludeProcess []string
+
+	interfaceFinder  control.InterfaceFinder
+	interfaceMonitor tun.DefaultInterfaceMonitor
+	procMatcher      *processMatcher
+
 	mu      sync.Mutex
 	closed  bool
 	done    chan struct{}
@@ -127,6 +136,11 @@ func (s *Server) start() error {
 	// implementation: it registers the TUN interface with it, and on Android
 	// it re-applies the rules when the default interface changes.
 	interfaceFinder := control.NewDefaultInterfaceFinder()
+	s.interfaceFinder = interfaceFinder
+	s.procMatcher = newProcessMatcher(s.ExcludeProcess)
+	if s.procMatcher != nil {
+		logger.Info("TUN per-process bypass enabled", zap.Int("patterns", len(s.ExcludeProcess)), zap.Strings("excludeProcess", s.ExcludeProcess))
+	}
 	networkMonitor, err := tun.NewNetworkUpdateMonitor(&singLogger{"tun-monitor", logger})
 	if err != nil {
 		return fmt.Errorf("failed to create network monitor: %w", err)
@@ -144,6 +158,7 @@ func (s *Server) start() error {
 	if err := interfaceMonitor.Start(); err != nil {
 		return fmt.Errorf("failed to start interface monitor: %w", err)
 	}
+	s.interfaceMonitor = interfaceMonitor
 	s.closers = append(s.closers, interfaceMonitor)
 
 	tunOpts := tun.Options{
@@ -227,12 +242,75 @@ func (t *tunHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source,
 	if t.EventLogger != nil {
 		t.EventLogger.TCPRequest(addr, reqAddr)
 	}
-	err := t.forwardTCP(ctx, conn, reqAddr)
+	var err error
+	if t.procMatcher != nil && source.Addr.IsValid() && destination.Addr.IsValid() {
+		srcAP := netip.AddrPortFrom(source.Addr, source.Port)
+		dstAP := netip.AddrPortFrom(destination.Addr, destination.Port)
+		if matched, procName := t.procMatcher.MatchFlow("tcp", srcAP, dstAP); matched {
+			if t.Logger != nil {
+				t.Logger.Info("TUN process bypass TCP", zap.String("process", procName), zap.String("dst", reqAddr))
+			}
+			err = t.forwardTCPDirect(ctx, conn, reqAddr)
+			if err != nil && t.Logger != nil {
+				t.Logger.Warn("TUN process bypass TCP failed", zap.String("process", procName), zap.String("dst", reqAddr), zap.Error(err))
+			}
+			if onClose != nil {
+				onClose(err)
+			}
+			if t.EventLogger != nil {
+				t.EventLogger.TCPError(addr, reqAddr, err)
+			}
+			return
+		}
+	}
+	err = t.forwardTCP(ctx, conn, reqAddr)
 	if onClose != nil {
 		onClose(err)
 	}
 	if t.EventLogger != nil {
 		t.EventLogger.TCPError(addr, reqAddr, err)
+	}
+}
+
+func (t *tunHandler) directBindControl() control.Func {
+	return control.BindToInterfaceFunc(t.interfaceFinder, func(_, _ string) (string, int, error) {
+		if t.interfaceMonitor == nil {
+			return "", -1, errors.New("default interface monitor unavailable")
+		}
+		iface := t.interfaceMonitor.DefaultInterface()
+		if iface == nil || iface.Name == "" {
+			return "", -1, errors.New("default physical interface not found")
+		}
+		return iface.Name, iface.Index, nil
+	})
+}
+
+func (t *tunHandler) forwardTCPDirect(ctx context.Context, conn net.Conn, reqAddr string) error {
+	defer conn.Close()
+	dialer := &net.Dialer{
+		Timeout: 15 * time.Second,
+		Control: t.directBindControl(),
+	}
+	rc, err := dialer.DialContext(ctx, "tcp", reqAddr)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+
+	copyErrChan := make(chan error, 2)
+	go func() {
+		_, copyErr := io.Copy(rc, conn)
+		copyErrChan <- copyErr
+	}()
+	go func() {
+		_, copyErr := io.Copy(conn, rc)
+		copyErrChan <- copyErr
+	}()
+	select {
+	case err = <-copyErrChan:
+		return err
+	case <-ctx.Done():
+		return nil
 	}
 }
 
@@ -267,12 +345,112 @@ func (t *tunHandler) NewPacketConnectionEx(ctx context.Context, conn N.PacketCon
 	if t.EventLogger != nil {
 		t.EventLogger.UDPRequest(addr)
 	}
-	err := t.forwardUDP(ctx, conn)
+	var err error
+	if t.procMatcher != nil && source.Addr.IsValid() {
+		srcAP := netip.AddrPortFrom(source.Addr, source.Port)
+		dstAP := netip.AddrPort{}
+		if destination.Addr.IsValid() {
+			dstAP = netip.AddrPortFrom(destination.Addr, destination.Port)
+		}
+		if matched, procName := t.procMatcher.MatchFlow("udp", srcAP, dstAP); matched {
+			if t.Logger != nil {
+				t.Logger.Info("TUN process bypass UDP", zap.String("process", procName), zap.String("src", addr))
+			}
+			err = t.forwardUDPDirect(ctx, conn, source.Addr.Is6())
+			if err != nil && t.Logger != nil {
+				t.Logger.Warn("TUN process bypass UDP failed", zap.String("process", procName), zap.String("src", addr), zap.Error(err))
+			}
+			if onClose != nil {
+				onClose(err)
+			}
+			if t.EventLogger != nil {
+				t.EventLogger.UDPError(addr, err)
+			}
+			return
+		}
+	}
+	err = t.forwardUDP(ctx, conn)
 	if onClose != nil {
 		onClose(err)
 	}
 	if t.EventLogger != nil {
 		t.EventLogger.UDPError(addr, err)
+	}
+}
+
+func (t *tunHandler) forwardUDPDirect(ctx context.Context, conn N.PacketConn, isV6 bool) error {
+	defer conn.Close()
+	lc := net.ListenConfig{Control: t.directBindControl()}
+	network := "udp4"
+	listenAddr := "0.0.0.0:0"
+	if isV6 {
+		network = "udp6"
+		listenAddr = "[::]:0"
+	}
+	pc, err := lc.ListenPacket(ctx, network, listenAddr)
+	if err != nil {
+		return err
+	}
+	defer pc.Close()
+
+	copyErrChan := make(chan error, 2)
+	// local <- remote
+	go func() {
+		raw := make([]byte, 65535)
+		for {
+			n, from, rErr := pc.ReadFrom(raw)
+			if rErr != nil {
+				copyErrChan <- rErr
+				return
+			}
+			udpAddr, ok := from.(*net.UDPAddr)
+			if !ok {
+				continue
+			}
+			fromAP, ok := netip.AddrFromSlice(udpAddr.IP)
+			if !ok {
+				continue
+			}
+			dest := M.SocksaddrFromNetIP(netip.AddrPortFrom(fromAP.Unmap(), uint16(udpAddr.Port)))
+			if wErr := conn.WritePacket(buf.As(raw[:n]), dest); wErr != nil {
+				copyErrChan <- wErr
+				return
+			}
+		}
+	}()
+	// local -> remote
+	go func() {
+		buffer := buf.NewPacket()
+		defer buffer.Release()
+
+		for {
+			buffer.Reset()
+			reqAddr, rErr := conn.ReadPacket(buffer)
+			if rErr != nil {
+				if errors.Is(rErr, io.ErrClosedPipe) {
+					rErr = nil
+				}
+				copyErrChan <- rErr
+				return
+			}
+			if !reqAddr.Addr.IsValid() {
+				continue
+			}
+			ua := &net.UDPAddr{
+				IP:   reqAddr.Addr.AsSlice(),
+				Port: int(reqAddr.Port),
+			}
+			if _, wErr := pc.WriteTo(buffer.Bytes(), ua); wErr != nil {
+				copyErrChan <- wErr
+				return
+			}
+		}
+	}()
+	select {
+	case err = <-copyErrChan:
+		return err
+	case <-ctx.Done():
+		return nil
 	}
 }
 
