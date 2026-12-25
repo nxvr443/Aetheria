@@ -132,3 +132,21 @@ func (d *DynamicUserStore) ActivePasswords() []string {
 	}
 	return out
 }
+
+// CombinedAuthenticator checks dynamically managed API users first, then falls back to static auth.
+type CombinedAuthenticator struct {
+	StaticAuth  server.Authenticator
+	DynamicAuth *DynamicUserStore
+}
+
+func (c *CombinedAuthenticator) Authenticate(addr net.Addr, auth string, tx uint64) (ok bool, id string) {
+	if c.DynamicAuth != nil {
+		if ok, id := c.DynamicAuth.Authenticate(addr, auth, tx); ok {
+			return ok, id
+		}
+	}
+	if c.StaticAuth != nil {
+		return c.StaticAuth.Authenticate(addr, auth, tx)
+	}
+	return false, ""
+}

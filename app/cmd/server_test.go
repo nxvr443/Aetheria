@@ -224,14 +224,6 @@ func TestServerConfig(t *testing.T) {
 			ListenHTTPS: ":443",
 			ForceHTTPS:  true,
 		},
-		Bot: &serverConfigBot{
-			Token:       "123456:ABC-DEF",
-			AdminIDs:    []int64{111222, 333444},
-			DBFile:      "bot.db",
-			DefaultDays: 30,
-			ServerHost:  "server.example.com",
-			SNI:         "bing.com",
-		},
 	})
 }
 
@@ -362,29 +354,10 @@ func TestRealmConnectAddrsCacheHit(t *testing.T) {
 }
 
 func TestWebRTCServerSTUNSecretsProvider(t *testing.T) {
-	now := time.Now().Unix()
-	bot := &TelegramBot{
-		clients: map[string]*BotClient{
-			"bot-active": {
-				ID:        1,
-				Password:  "bot-active",
-				IsEnabled: true,
-				ExpiresAt: now + 3600,
-			},
-			"bot-disabled": {
-				ID:        2,
-				Password:  "bot-disabled",
-				IsEnabled: false,
-				ExpiresAt: now + 3600,
-			},
-			"bot-expired": {
-				ID:        3,
-				Password:  "bot-expired",
-				IsEnabled: true,
-				ExpiresAt: now - 10,
-			},
-		},
-	}
+	dyn := NewDynamicUserStore()
+	assert.NoError(t, dyn.UpsertUser("bob", "bobpass"))
+	assert.NoError(t, dyn.UpsertUser("removed", "oldpass"))
+	assert.True(t, dyn.DeleteUser("removed"))
 
 	sc := &serverConfig{
 		Auth: serverConfigAuth{
@@ -397,7 +370,7 @@ func TestWebRTCServerSTUNSecretsProvider(t *testing.T) {
 	}
 	hyCfg := &server.Config{
 		Authenticator: &CombinedAuthenticator{
-			BotAuth: bot,
+			DynamicAuth: dyn,
 		},
 	}
 
@@ -407,7 +380,8 @@ func TestWebRTCServerSTUNSecretsProvider(t *testing.T) {
 
 	assert.Contains(t, secrets, webrtc.DeriveSTUNSecret("master-password"))
 	assert.Contains(t, secrets, webrtc.DeriveSTUNSecret("alice:alicepass"))
-	assert.Contains(t, secrets, webrtc.DeriveSTUNSecret("bot-active"))
-	assert.NotContains(t, secrets, webrtc.DeriveSTUNSecret("bot-disabled"))
-	assert.NotContains(t, secrets, webrtc.DeriveSTUNSecret("bot-expired"))
+	assert.Contains(t, secrets, webrtc.DeriveSTUNSecret("bob:bobpass"))
+	assert.Contains(t, secrets, webrtc.DeriveSTUNSecret("bobpass"))
+	assert.NotContains(t, secrets, webrtc.DeriveSTUNSecret("removed:oldpass"))
+	assert.NotContains(t, secrets, webrtc.DeriveSTUNSecret("oldpass"))
 }

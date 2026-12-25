@@ -93,16 +93,6 @@ type serverConfig struct {
 	Outbounds             []serverConfigOutboundEntry `mapstructure:"outbounds"`
 	TrafficStats          serverConfigTrafficStats    `mapstructure:"trafficStats"`
 	Masquerade            serverConfigMasquerade      `mapstructure:"masquerade"`
-	Bot                   *serverConfigBot            `mapstructure:"bot"`
-}
-
-type serverConfigBot struct {
-	Token       string  `mapstructure:"token"`
-	AdminIDs    []int64 `mapstructure:"adminIds"`
-	DBFile      string  `mapstructure:"dbFile"`
-	DefaultDays int     `mapstructure:"defaultDays"`
-	ServerHost  string  `mapstructure:"serverHost"`
-	SNI         string  `mapstructure:"sni"`
 }
 
 type serverConfigRealm struct {
@@ -477,10 +467,6 @@ func (c *serverConfig) webrtcSTUNSecrets(hyConfig *server.Config) []string {
 	}
 	if hyConfig != nil && hyConfig.Authenticator != nil {
 		switch a := hyConfig.Authenticator.(type) {
-		case *TelegramBot:
-			for _, pw := range a.ActivePasswords() {
-				addSecret(pw)
-			}
 		case *DynamicUserStore:
 			for _, pw := range a.ActivePasswords() {
 				addSecret(pw)
@@ -488,11 +474,6 @@ func (c *serverConfig) webrtcSTUNSecrets(hyConfig *server.Config) []string {
 		case *CombinedAuthenticator:
 			if a.DynamicAuth != nil {
 				for _, pw := range a.DynamicAuth.ActivePasswords() {
-					addSecret(pw)
-				}
-			}
-			if a.BotAuth != nil {
-				for _, pw := range a.BotAuth.ActivePasswords() {
 					addSecret(pw)
 				}
 			}
@@ -1556,101 +1537,13 @@ func (c *serverConfig) fillAuthenticator(hyConfig *server.Config) error {
 				return configError{Field: "auth.command", Err: errors.New("empty auth command")}
 			}
 			staticAuth = &auth.CommandAuthenticator{Cmd: c.Auth.Command}
-		case "bot", "telegram":
-			// Dedicated bot authenticator
 		default:
 			return configError{Field: "auth.type", Err: errors.New("unsupported auth type")}
 		}
 	}
 
-	botToken := ""
-	var adminIDs []int64
-	dbFile := "aetheria_users.json"
-	defaultDays := 30
-	serverHost := ""
-	sni := "bing.com"
-
-	if c.Bot != nil {
-		botToken = c.Bot.Token
-		adminIDs = c.Bot.AdminIDs
-		if c.Bot.DBFile != "" {
-			dbFile = c.Bot.DBFile
-		}
-		if c.Bot.DefaultDays > 0 {
-			defaultDays = c.Bot.DefaultDays
-		}
-		if c.Bot.ServerHost != "" {
-			serverHost = c.Bot.ServerHost
-		}
-		if c.Bot.SNI != "" {
-			sni = c.Bot.SNI
-		}
-	}
-
-	if botToken == "" {
-		botToken = os.Getenv("AETHERIA_BOT_TOKEN")
-	}
-
-	if len(adminIDs) == 0 {
-		envAdmins := os.Getenv("AETHERIA_ADMIN_IDS")
-		if envAdmins != "" {
-			for _, s := range strings.Split(envAdmins, ",") {
-				if id, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64); err == nil {
-					adminIDs = append(adminIDs, id)
-				}
-			}
-		}
-	}
-
-	if c.Masquerade.Type == "proxy" && c.Masquerade.Proxy.URL != "" {
-		if u, err := url.Parse(c.Masquerade.Proxy.URL); err == nil && u.Hostname() != "" {
-			sni = u.Hostname()
-		}
-	}
-
-	if staticAuth == nil && botToken == "" {
-		return configError{Field: "auth.type", Err: errors.New("empty auth type and no bot token configured")}
-	}
-
-	if botToken != "" {
-		certPin := ""
-		if c.TLS != nil && c.TLS.Cert != "" {
-			certPin = ComputeCertSHA256(c.TLS.Cert)
-		}
-
-		botCfg := TelegramBotConfig{
-			Token:       botToken,
-			AdminIDs:    adminIDs,
-			DBFile:      dbFile,
-			DefaultDays: defaultDays,
-			ServerHost:  serverHost,
-			ListenSpec:  c.Listen,
-			SNI:         sni,
-			CertPinSHA:  certPin,
-		}
-
-		masterPass := ""
-		if c.Auth.Password != "" {
-			masterPass = c.Auth.Password
-		}
-
-		tgBot, err := NewTelegramBot(botCfg, masterPass)
-		if err != nil {
-			logger.Warn("Failed to initialize Telegram Bot", zap.Error(err))
-			if staticAuth == nil {
-				return err
-			}
-			hyConfig.Authenticator = staticAuth
-			return nil
-		}
-
-		tgBot.Start()
-
-		hyConfig.Authenticator = &CombinedAuthenticator{
-			StaticAuth: staticAuth,
-			BotAuth:    tgBot,
-		}
-		return nil
+	if staticAuth == nil {
+		return configError{Field: "auth.type", Err: errors.New("empty auth type")}
 	}
 
 	hyConfig.Authenticator = staticAuth

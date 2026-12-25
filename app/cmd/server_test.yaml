@@ -177,13 +177,3 @@ masquerade:
   listenHTTP: :80
   listenHTTPS: :443
   forceHTTPS: true
-
-bot:
-  token: 123456:ABC-DEF
-  adminIds:
-    - 111222
-    - 333444
-  dbFile: bot.db
-  defaultDays: 30
-  serverHost: server.example.com
-  sni: bing.com
