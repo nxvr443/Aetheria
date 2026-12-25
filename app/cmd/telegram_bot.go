@@ -1261,18 +1261,25 @@ func ComputeCertSHA256(certPath string) string {
 // CombineAuthenticator creates a composite authenticator that checks both
 // static auth (if any) and the dynamic Telegram Bot client database.
 type CombinedAuthenticator struct {
-	StaticAuth server.Authenticator
-	BotAuth    *TelegramBot
+	StaticAuth  server.Authenticator
+	BotAuth     *TelegramBot
+	DynamicAuth *DynamicUserStore
 }
 
 func (c *CombinedAuthenticator) Authenticate(addr net.Addr, auth string, tx uint64) (ok bool, id string) {
-	// 1. Check Bot database first
+	// 1. Check dynamically managed API users first
+	if c.DynamicAuth != nil {
+		if ok, id := c.DynamicAuth.Authenticate(addr, auth, tx); ok {
+			return ok, id
+		}
+	}
+	// 2. Check Bot database next
 	if c.BotAuth != nil {
 		if ok, id := c.BotAuth.Authenticate(addr, auth, tx); ok {
 			return ok, id
 		}
 	}
-	// 2. Fallback to static authenticator if configured
+	// 3. Fallback to static authenticator if configured
 	if c.StaticAuth != nil {
 		return c.StaticAuth.Authenticate(addr, auth, tx)
 	}

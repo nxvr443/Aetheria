@@ -62,9 +62,12 @@
 - Слушает набор UDP-портов прямо в userspace (до 512 дополнительных) без root и `iptables`/`nftables`.
 - Таблица маршрутизации ограничена 4096 записями с вытеснением по TTL и самой старой записи, чтобы флуд не сбрасывал активных клиентов.
 
-### Администрирование и мониторинг (`app/cmd/telegram_bot.go`, `extras/trafficlogger/`)
-- Опциональный Telegram-бот для управления пользователями, ссылок `aetheria://` и QR-кодов (при пустом `admin_ids` все админские действия закрыты).
-- HTTP API (`/traffic`, `/traffic/history`, `/online`, `/dump/streams`, `/kick`) с проверкой заголовка `Authorization` через constant-time сравнение и встроенным веб-дашбордом.
+### Администрирование, Control API и мониторинг (`app/cmd/dynamic_auth.go`, `extras/trafficlogger/`)
+- HTTP/JSON Control API с проверкой заголовка `Authorization` через constant-time сравнение: `/health`, `/traffic`, `/traffic/history`, `/online`, `/dump/streams`, `/kick` и динамическое управление пользователями (`GET /users`, `POST /users`, `DELETE /users/{id}`).
+- Опция `trafficStats.hideReqAddr: true` скрывает домены и IP назначений (`[redacted]`) прямо на уровне ядра в ответах `/dump/streams` (JSON и `text/plain`).
+- Добавление или удаление пользователей обновляет STUN-секреты WebRTC в памяти без перезапуска сервера.
+- Отдельная панель управления с веб-интерфейсом, хранилищем на диске, режимом приватности и управляемым Telegram-ботом: [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel).
+- Встроенный Telegram-бот (`app/cmd/telegram_bot.go`) и HTML-дашборд оставлены для обратной совместимости.
 
 ---
 

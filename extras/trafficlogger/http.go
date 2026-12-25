@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,11 +20,38 @@ const (
 	indexHTML = `<!DOCTYPE html><html lang="en"><head> <meta charset="UTF-8"> <meta name="viewport" content="width=device-width, initial-scale=1.0"> <title>Hysteria Traffic Stats API Server</title> <style>body{font-family: Arial, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; padding: 0; background-color: #f4f4f4;}.container{padding: 20px; background-color: #fff; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); border-radius: 5px;}</style></head><body> <div class="container"> <p>This is a Hysteria Traffic Stats API server.</p><p>Check the documentation for usage.</p></div></body></html>`
 )
 
+// UserInfo represents public metadata for a dynamically managed user.
+// Raw passwords are never returned over the API.
+type UserInfo struct {
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at,omitempty"`
+}
+
+// UserManager provides runtime user CRUD operations for the HTTP Control API.
+type UserManager interface {
+	ListUsers() []UserInfo
+	UpsertUser(id, password string) error
+	DeleteUser(id string) bool
+}
+
+// HealthInfo summarizes node runtime state for GET /health.
+type HealthInfo struct {
+	Status      string `json:"status"`
+	Version     string `json:"version,omitempty"`
+	Obfs        string `json:"obfs,omitempty"`
+	Strict      bool   `json:"strict"`
+	HideReqAddr bool   `json:"hide_req_addr"`
+	UptimeSec   int64  `json:"uptime_sec"`
+}
+
 // TrafficStatsServer implements both server.TrafficLogger and http.Handler
-// to provide a simple HTTP API to get the traffic stats per user.
+// to provide a simple HTTP API for traffic stats and optional node control.
 type TrafficStatsServer interface {
 	server.TrafficLogger
 	http.Handler
+	SetUserManager(mgr UserManager)
+	SetHealthProvider(fn func() HealthInfo)
+	SetHideReqAddr(hide bool)
 }
 
 type TrafficHistoryPoint struct {
@@ -44,6 +72,7 @@ func NewTrafficStatsServer(secret string) TrafficStatsServer {
 		HistoryLive:  make([]TrafficHistoryPoint, 0, 720),
 		HistoryDay:   make([]TrafficHistoryPoint, 0, 1440),
 		LastDayReset: time.Now(),
+		StartedAt:    time.Now(),
 	}
 	go s.samplerLoop()
 	return s
@@ -67,6 +96,35 @@ type trafficStatsServerImpl struct {
 	TodayRxBytes uint64
 	TodayTxBytes uint64
 	LastDayReset time.Time
+
+	StartedAt      time.Time
+	UserManager    UserManager
+	HealthProvider func() HealthInfo
+	HideReqAddr    bool
+}
+
+func (s *trafficStatsServerImpl) SetUserManager(mgr UserManager) {
+	s.Mutex.Lock()
+	s.UserManager = mgr
+	s.Mutex.Unlock()
+}
+
+func (s *trafficStatsServerImpl) SetHealthProvider(fn func() HealthInfo) {
+	s.Mutex.Lock()
+	s.HealthProvider = fn
+	s.Mutex.Unlock()
+}
+
+func (s *trafficStatsServerImpl) SetHideReqAddr(hide bool) {
+	s.Mutex.Lock()
+	s.HideReqAddr = hide
+	s.Mutex.Unlock()
+}
+
+func (s *trafficStatsServerImpl) isHideReqAddr() bool {
+	s.Mutex.RLock()
+	defer s.Mutex.RUnlock()
+	return s.HideReqAddr
 }
 
 type trafficStatsEntry struct {
@@ -245,6 +303,22 @@ func (s *trafficStatsServerImpl) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		s.getDumpStreams(w, r)
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/health" {
+		s.getHealth(w, r)
+		return
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/users" {
+		s.getUsers(w, r)
+		return
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/users" {
+		s.upsertUser(w, r)
+		return
+	}
+	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/users/") {
+		s.deleteUser(w, r)
+		return
+	}
 	http.NotFound(w, r)
 }
 
@@ -401,10 +475,15 @@ func (s *trafficStatsServerImpl) getDumpStreams(w http.ResponseWriter, r *http.R
 	var entries []dumpStreamEntry
 
 	s.Mutex.RLock()
+	hideReqAddr := s.HideReqAddr
 	entries = make([]dumpStreamEntry, len(s.StreamMap))
 	index := 0
 	for stream, stats := range s.StreamMap {
 		entries[index].fromStreamStats(stream, stats)
+		if hideReqAddr {
+			entries[index].ReqAddr = "[redacted]"
+			entries[index].HookedReqAddr = "[redacted]"
+		}
 		index++
 	}
 	s.Mutex.RUnlock()
@@ -465,4 +544,120 @@ func (s *trafficStatsServerImpl) kick(w http.ResponseWriter, r *http.Request) {
 	s.Mutex.Unlock()
 
 	w.WriteHeader(http.StatusOK)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func (s *trafficStatsServerImpl) getHealth(w http.ResponseWriter, r *http.Request) {
+	s.Mutex.RLock()
+	fn := s.HealthProvider
+	startedAt := s.StartedAt
+	s.Mutex.RUnlock()
+
+	info := HealthInfo{
+		Status:      "ok",
+		HideReqAddr: s.isHideReqAddr(),
+		UptimeSec:   int64(time.Since(startedAt).Seconds()),
+	}
+	if fn != nil {
+		provided := fn()
+		if provided.Status != "" {
+			info.Status = provided.Status
+		}
+		info.Version = provided.Version
+		info.Obfs = provided.Obfs
+		info.Strict = provided.Strict
+		info.HideReqAddr = provided.HideReqAddr || info.HideReqAddr
+		if provided.UptimeSec > 0 {
+			info.UptimeSec = provided.UptimeSec
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(info)
+}
+
+func (s *trafficStatsServerImpl) getUsers(w http.ResponseWriter, r *http.Request) {
+	s.Mutex.RLock()
+	mgr := s.UserManager
+	s.Mutex.RUnlock()
+	if mgr == nil {
+		writeJSONError(w, http.StatusNotImplemented, "dynamic user management is not enabled")
+		return
+	}
+	users := mgr.ListUsers()
+	if users == nil {
+		users = []UserInfo{}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string][]UserInfo{"users": users})
+}
+
+func (s *trafficStatsServerImpl) upsertUser(w http.ResponseWriter, r *http.Request) {
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		writeJSONError(w, http.StatusUnsupportedMediaType, "unsupported content-type")
+		return
+	}
+	s.Mutex.RLock()
+	mgr := s.UserManager
+	s.Mutex.RUnlock()
+	if mgr == nil {
+		writeJSONError(w, http.StatusNotImplemented, "dynamic user management is not enabled")
+		return
+	}
+	var req struct {
+		ID       string `json:"id"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid json payload")
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	pw := req.Password
+	if id == "" || pw == "" {
+		writeJSONError(w, http.StatusBadRequest, "id and password are required")
+		return
+	}
+	if strings.Contains(id, "/") {
+		writeJSONError(w, http.StatusBadRequest, "id must not contain '/'")
+		return
+	}
+	if err := mgr.UpsertUser(id, pw); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "id": id})
+}
+
+func (s *trafficStatsServerImpl) deleteUser(w http.ResponseWriter, r *http.Request) {
+	s.Mutex.RLock()
+	mgr := s.UserManager
+	s.Mutex.RUnlock()
+	if mgr == nil {
+		writeJSONError(w, http.StatusNotImplemented, "dynamic user management is not enabled")
+		return
+	}
+	rawID := strings.TrimPrefix(r.URL.Path, "/users/")
+	id, err := url.PathUnescape(rawID)
+	if err != nil || strings.TrimSpace(id) == "" || strings.Contains(id, "/") {
+		writeJSONError(w, http.StatusBadRequest, "invalid user id")
+		return
+	}
+	if !mgr.DeleteUser(id) {
+		writeJSONError(w, http.StatusNotFound, "user not found")
+		return
+	}
+	// Disconnect active sessions belonging to the revoked user.
+	s.Mutex.Lock()
+	s.KickMap[id] = struct{}{}
+	s.Mutex.Unlock()
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "deleted", "id": id})
 }

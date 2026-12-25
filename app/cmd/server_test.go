@@ -197,8 +197,9 @@ func TestServerConfig(t *testing.T) {
 			},
 		},
 		TrafficStats: serverConfigTrafficStats{
-			Listen: ":9999",
-			Secret: "its_me_mario",
+			Listen:      ":9999",
+			Secret:      "its_me_mario",
+			HideReqAddr: true,
 		},
 		Masquerade: serverConfigMasquerade{
 			Type: "proxy",

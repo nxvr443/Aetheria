@@ -62,9 +62,12 @@ See [PROTOCOL.md](PROTOCOL.md) for the wire format, rate limits, and trust bound
 - Binds multiple UDP ports in userspace (up to 512 auxiliary ports) without root or `iptables`/`nftables`.
 - Tracks client-to-socket mappings with a bounded table (4096 entries, TTL + oldest-entry eviction) so spoofed floods do not flush active routes.
 
-### Admin & Monitoring (`app/cmd/telegram_bot.go`, `extras/trafficlogger/`)
-- Optional Telegram bot for user management, `aetheria://` links, and QR codes (fail-closed if `admin_ids` is empty).
-- HTTP stats API (`/traffic`, `/traffic/history`, `/online`, `/dump/streams`, `/kick`) requiring the `Authorization` header (constant-time check) and a bundled web dashboard.
+### Admin, Control API & Monitoring (`app/cmd/dynamic_auth.go`, `extras/trafficlogger/`)
+- HTTP/JSON Control API requiring the `Authorization` header (constant-time check): `/health`, `/traffic`, `/traffic/history`, `/online`, `/dump/streams`, `/kick`, and runtime user management (`GET /users`, `POST /users`, `DELETE /users/{id}`).
+- Optional `trafficStats.hideReqAddr: true` redacts destination hostnames/IPs (`[redacted]`) directly in `/dump/streams` JSON and plain-text outputs.
+- Adding or revoking dynamic users updates WebRTC STUN secrets in memory without restarting the server.
+- Standalone management plane with web UI, persistent storage, privacy mode, and managed Telegram bot: [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel).
+- Legacy embedded Telegram bot (`app/cmd/telegram_bot.go`) and HTML dashboard remain available for backwards compatibility.
 
 ---
 

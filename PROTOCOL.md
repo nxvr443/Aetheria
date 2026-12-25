@@ -203,3 +203,23 @@ for i in range(0, len(payload)):
 ```
 
 The deobfuscator MUST use the same algorithms to calculate the salted hash and deobfuscate the payload. Any invalid packet MUST be discarded.
+
+---
+
+## Node Control HTTP API (`extras/trafficlogger/`)
+
+When `trafficStats.listen` is configured, the server exposes an HTTP/JSON control API intended to bind on loopback (`127.0.0.1`) or inside a private tunnel. All API routes require the `Authorization` header (verified via `crypto/subtle.ConstantTimeCompare`); tokens MUST NOT be passed in query parameters.
+
+| Method | Path | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Node status, version, `obfs`, `strict`, `hide_req_addr`, and `uptime_sec`. |
+| `GET` | `/traffic` | Per-user TX/RX byte counters (`?clear=true` resets counters). |
+| `GET` | `/traffic/history` | Speed and byte time-series (`?range=live` or `24h`). |
+| `GET` | `/online` | Active connection count per user ID. |
+| `GET` | `/dump/streams` | Active stream metadata (`req_addr` and `hooked_req_addr` are replaced with `[redacted]` when `trafficStats.hideReqAddr: true`). |
+| `POST` | `/kick` | Disconnects listed user IDs (JSON string array). |
+| `GET` | `/users` | Lists dynamically managed user IDs (raw passwords are never returned). |
+| `POST` | `/users` | Adds or updates a dynamic user credential (`{"id","password"}`) in memory and refreshes derived WebRTC STUN secrets. |
+| `DELETE` | `/users/{id}` | Revokes a dynamic user credential and queues active sessions for disconnect. |
+
+Dynamic users are kept in memory only; external management planes such as `Aetheria-Panel` persist authoritative state on disk and re-sync on core startup or restart (detected via `uptime_sec` regression on `GET /health`).

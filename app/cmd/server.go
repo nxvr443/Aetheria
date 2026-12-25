@@ -278,8 +278,9 @@ type serverConfigOutboundEntry struct {
 }
 
 type serverConfigTrafficStats struct {
-	Listen string `mapstructure:"listen"`
-	Secret string `mapstructure:"secret"`
+	Listen      string `mapstructure:"listen"`
+	Secret      string `mapstructure:"secret"`
+	HideReqAddr bool   `mapstructure:"hideReqAddr"`
 }
 
 type serverConfigMasqueradeFile struct {
@@ -480,7 +481,16 @@ func (c *serverConfig) webrtcSTUNSecrets(hyConfig *server.Config) []string {
 			for _, pw := range a.ActivePasswords() {
 				addSecret(pw)
 			}
+		case *DynamicUserStore:
+			for _, pw := range a.ActivePasswords() {
+				addSecret(pw)
+			}
 		case *CombinedAuthenticator:
+			if a.DynamicAuth != nil {
+				for _, pw := range a.DynamicAuth.ActivePasswords() {
+					addSecret(pw)
+				}
+			}
 			if a.BotAuth != nil {
 				for _, pw := range a.BotAuth.ActivePasswords() {
 					addSecret(pw)
@@ -1655,6 +1665,39 @@ func (c *serverConfig) fillEventLogger(hyConfig *server.Config) error {
 func (c *serverConfig) fillTrafficLogger(hyConfig *server.Config) error {
 	if c.TrafficStats.Listen != "" {
 		tss := trafficlogger.NewTrafficStatsServer(c.TrafficStats.Secret)
+		if c.TrafficStats.Secret != "" {
+			dyn := NewDynamicUserStore()
+			switch a := hyConfig.Authenticator.(type) {
+			case *CombinedAuthenticator:
+				a.DynamicAuth = dyn
+			default:
+				hyConfig.Authenticator = &CombinedAuthenticator{
+					StaticAuth:  a,
+					DynamicAuth: dyn,
+				}
+			}
+			tss.SetUserManager(dyn)
+		}
+		obfsType := strings.ToLower(c.Obfs.Type)
+		if obfsType == "" || obfsType == "plain" || obfsType == "none" {
+			obfsType = "webrtc"
+		}
+		strict := true
+		if c.Obfs.Strict != nil {
+			strict = *c.Obfs.Strict
+		}
+		startedAt := time.Now()
+		tss.SetHideReqAddr(c.TrafficStats.HideReqAddr)
+		tss.SetHealthProvider(func() trafficlogger.HealthInfo {
+			return trafficlogger.HealthInfo{
+				Status:      "ok",
+				Version:     appVersion,
+				Obfs:        obfsType,
+				Strict:      strict,
+				HideReqAddr: c.TrafficStats.HideReqAddr,
+				UptimeSec:   int64(time.Since(startedAt).Seconds()),
+			}
+		})
 		hyConfig.TrafficLogger = tss
 		go runTrafficStatsServer(c.TrafficStats.Listen, tss)
 	}
