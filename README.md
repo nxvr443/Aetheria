@@ -67,7 +67,7 @@ See [PROTOCOL.md](PROTOCOL.md) for the wire format, rate limits, and trust bound
 - Optional `trafficStats.hideReqAddr: true` redacts destination hostnames/IPs (`[redacted]`) directly in `/dump/streams` JSON and plain-text outputs.
 - Adding or revoking dynamic users updates WebRTC STUN secrets in memory without restarting the server.
 - Standalone management plane with web UI, persistent storage, privacy mode, and managed Telegram bot: [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel).
-- Legacy embedded Telegram bot (`app/cmd/telegram_bot.go`) and HTML dashboard remain available for backwards compatibility.
+- The legacy embedded Telegram bot was removed in `v2.2.0`; use [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel) for bot and user management. The minimal HTML dashboard remains available on the local stats endpoint.
 
 ---
 
@@ -135,7 +135,7 @@ bot:
 ## Clients
 
 - **Android ([`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A))**: Kotlin + Jetpack Compose client with gVisor TUN stack.
-- **Windows GUI ([`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W))**: Wails desktop client with TUN and System Proxy modes *(will be published a bit later)*.
+- **Windows GUI ([`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W))**: Wails v2 desktop client with TUN, System Proxy, routing v2, and native per-process bypass (`tun.route.excludeProcess`).
 - **CLI**: Go binary built from this repository for Linux, Windows, and macOS.
 
 ---

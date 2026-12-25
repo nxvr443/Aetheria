@@ -67,7 +67,7 @@
 - Опция `trafficStats.hideReqAddr: true` скрывает домены и IP назначений (`[redacted]`) прямо на уровне ядра в ответах `/dump/streams` (JSON и `text/plain`).
 - Добавление или удаление пользователей обновляет STUN-секреты WebRTC в памяти без перезапуска сервера.
 - Отдельная панель управления с веб-интерфейсом, хранилищем на диске, режимом приватности и управляемым Telegram-ботом: [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel).
-- Встроенный Telegram-бот (`app/cmd/telegram_bot.go`) и HTML-дашборд оставлены для обратной совместимости.
+- Встроенный Telegram-бот удалён в `v2.2.0` — для управления ботом и пользователями используйте [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel). Минимальный HTML-дашборд оставлен на локальном порту статистики.
 
 ---
 
@@ -135,7 +135,7 @@ bot:
 ## Клиенты
 
 - **Android ([`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A))**: Kotlin + Jetpack Compose с userspace TUN-стеком gVisor.
-- **Windows GUI ([`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W))**: десктопный клиент на Wails с режимами TUN и системного прокси *(появится немного позже)*.
+- **Windows GUI ([`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W))**: десктопный клиент на Wails v2 с режимами TUN и системного прокси, маршрутизацией v2 и нативным обходом по процессу (`tun.route.excludeProcess`).
 - **CLI**: бинарник на Go из этого же репозитория для Linux, Windows и macOS.
 
 ---
