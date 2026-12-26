@@ -3910,6 +3910,22 @@ func (c *ClientPacketConn) performHandshake(attemptCtx context.Context, addr net
 		stunRetryTimer.Stop()
 	}
 
+	// Add a small randomized ICE-like settle delay between the STUN gate and DTLS ClientHello
+	// so the transition does not appear scripted (e.g. 1ms delta).
+	var jitterByte [1]byte
+	_, _ = rand.Read(jitterByte[:])
+	stunToDTLSDelay := time.Duration(35+(int(jitterByte[0])%61)) * time.Millisecond
+	delayTimer := time.NewTimer(stunToDTLSDelay)
+	select {
+	case <-delayTimer.C:
+	case <-attemptCtx.Done():
+		delayTimer.Stop()
+		if c.ctx.Err() != nil {
+			return net.ErrClosed
+		}
+		return attemptCtx.Err()
+	}
+
 	// 2. Perform authentic DTLS 1.2 handshake using Pion DTLS (Chromium BoringSSL profile: GREASE, no ALPN, no DNS SNI)
 	clientDemux := newDTLSDemuxConn(c.Conn, addr)
 	if prevDemux := c.clientDTLSDemux.Swap(clientDemux); prevDemux != nil {
