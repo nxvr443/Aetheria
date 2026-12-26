@@ -2594,7 +2594,7 @@ func (c *ServerPacketConn) feedDTLSPacket(raw []byte, addr net.Addr) {
 				dtls.WithSRTPProtectionProfiles(
 					dtls.SRTP_AEAD_AES_128_GCM,
 				),
-				dtls.WithFlightInterval(100*time.Millisecond),
+				dtls.WithFlightInterval(300*time.Millisecond),
 				dtls.WithServerHelloMessageHook(func(hello handshake.MessageServerHello) handshake.Message {
 					hello.Random = randomHandshakeRandom()
 					return &hello
@@ -3132,7 +3132,16 @@ type ClientPacketConn struct {
 
 	lastWriteNano        int64
 	lastActivityNano     int64
+	lastInboundNano      int64
+	lastBlackholeHopNano int64
 	nextSTUNConsentNano  int64
+
+	backupMu         sync.Mutex
+	backupMinPort    uint16
+	backupMaxPort    uint16
+	backupBucket     time.Duration
+	backupStep       int64
+	backupActiveAddr net.Addr
 	sched                mediaSchedule
 	nowFunc              func() time.Time
 	disableAutoKeepalive bool
@@ -3586,6 +3595,9 @@ func (c *ClientPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) 
 			if pt >= 72 && pt <= 78 || (raw[1] >= 200 && raw[1] <= 206) {
 				now := c.now()
 				serverSSRC, ok := handleIncomingSRTCP(&c.media, raw, now, pair.rx, pair.prevRx, pair.prevRxUntilNs)
+				if ok {
+					c.noteValidInbound(now.UnixNano())
+				}
 				if ok && serverSSRC != 0 && serverSSRC != atomic.LoadUint32(&c.media.peerAudio.ssrc) {
 					if cur := atomic.LoadUint32(&c.serverVideoSSRC); cur == 0 || cur == 0xDEADBEEF {
 						atomic.StoreUint32(&c.serverVideoSSRC, serverSSRC)
@@ -3602,6 +3614,7 @@ func (c *ClientPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) 
 				c.readMutex.Unlock()
 				continue
 			}
+			c.noteValidInbound(nowNs)
 
 			isVideo := pt == PayloadTypeVP8Video || pt == 96
 			if isVideo && peerSSRC != 0 {
@@ -3911,10 +3924,10 @@ func (c *ClientPacketConn) performHandshake(attemptCtx context.Context, addr net
 	}
 
 	// Add a small randomized ICE-like settle delay between the STUN gate and DTLS ClientHello
-	// so the transition does not appear scripted (e.g. 1ms delta).
+	// so the transition does not appear scripted (e.g. 1ms or 50ms delta).
 	var jitterByte [1]byte
 	_, _ = rand.Read(jitterByte[:])
-	stunToDTLSDelay := time.Duration(35+(int(jitterByte[0])%61)) * time.Millisecond
+	stunToDTLSDelay := time.Duration(95+(int(jitterByte[0])%116)) * time.Millisecond
 	delayTimer := time.NewTimer(stunToDTLSDelay)
 	select {
 	case <-delayTimer.C:
@@ -3966,7 +3979,7 @@ func (c *ClientPacketConn) performHandshake(attemptCtx context.Context, addr net
 			dtls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
 		),
 		dtls.WithExtendedMasterSecret(dtls.RequestExtendedMasterSecret),
-		dtls.WithFlightInterval(100*time.Millisecond),
+		dtls.WithFlightInterval(300*time.Millisecond),
 		dtls.WithSRTPProtectionProfiles(
 			dtls.SRTP_AEAD_AES_128_GCM,
 		),
@@ -4158,6 +4171,7 @@ func (c *ClientPacketConn) sendWrappedRTP(p []byte, addr net.Addr, forceAudio bo
 		return errSRTPNotReady
 	}
 	now := c.now()
+	addr = c.applyBackupAddr(addr)
 	isVideo, isMarker, err := wrapAndSendRTP(c.Conn, addr, p, &c.media, &c.sched, now, forceAudio, sameTS, explicitMarker, videoKeepalive, pair.tx)
 	c.keySwapMu.RUnlock()
 	if err == nil {
@@ -4181,6 +4195,7 @@ func (c *ClientPacketConn) WriteTo(p []byte, addr net.Addr) (n int, err error) {
 	if err = c.ensureConnected(addr); err != nil {
 		return 0, err
 	}
+	addr = c.maybeRecoverFromBlackhole(addr)
 
 	nowNs := c.now().UnixNano()
 	atomic.StoreInt64(&c.lastWriteNano, nowNs)
@@ -4200,6 +4215,7 @@ func (c *ClientPacketConn) WriteToVideoSlice(p []byte, addr net.Addr, marker boo
 	if err = c.ensureConnected(addr); err != nil {
 		return 0, err
 	}
+	addr = c.maybeRecoverFromBlackhole(addr)
 
 	nowNs := c.now().UnixNano()
 	atomic.StoreInt64(&c.lastWriteNano, nowNs)

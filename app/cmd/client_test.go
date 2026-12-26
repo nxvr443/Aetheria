@@ -45,7 +45,8 @@ func TestClientConfig(t *testing.T) {
 			},
 		},
 		Obfs: clientConfigObfs{
-			Type: "webrtc",
+			Type:            "webrtc",
+			BackupPortRange: "20000-20999",
 		},
 		TLS: clientConfigTLS{
 			SNI:               "another.example.com",

@@ -24,6 +24,7 @@ transport:
 
 obfs:
   type: webrtc
+  backupPortRange: "20000-20999"
 
 tls:
   sni: another.example.com

@@ -136,7 +136,8 @@ type clientConfigTransport struct {
 }
 
 type clientConfigObfs struct {
-	Type string `mapstructure:"type"`
+	Type            string `mapstructure:"type"`
+	BackupPortRange string `mapstructure:"backupPortRange"`
 }
 
 type clientConfigTLS struct {
@@ -346,11 +347,26 @@ func (c *clientConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 		return conn, nil
 	case "webrtc":
 		logger.Info("enabling WebRTC client framing")
-		return webrtc.WrapClientPacketConnWithConfig(conn, webrtc.ClientConfig{
+		wc := webrtc.WrapClientPacketConnWithConfig(conn, webrtc.ClientConfig{
 			STUNSecret:      webrtc.DeriveSTUNSecret(c.Auth),
 			TraceFile:       webrtcTraceFile,
 			TraceMaxPackets: webrtcTraceMax,
-		}), nil
+		})
+		if raw := strings.TrimSpace(c.Obfs.BackupPortRange); raw != "" {
+			if aStr, bStr, ok := strings.Cut(raw, "-"); ok {
+				minP, e1 := strconv.ParseUint(strings.TrimSpace(aStr), 10, 16)
+				maxP, e2 := strconv.ParseUint(strings.TrimSpace(bStr), 10, 16)
+				if e1 == nil && e2 == nil && minP > 0 && maxP >= minP {
+					if cpc, ok := wc.(*webrtc.ClientPacketConn); ok {
+						cpc.SetBackupPortRange(uint16(minP), uint16(maxP), webrtc.DefaultTOTPPortBucket)
+						logger.Info("enabled WebRTC TOTP backup port hopping", zap.Uint16("minPort", uint16(minP)), zap.Uint16("maxPort", uint16(maxP)))
+					}
+				} else {
+					logger.Warn("ignoring invalid obfs.backupPortRange", zap.String("value", raw))
+				}
+			}
+		}
+		return wc, nil
 	default:
 		return nil, configError{Field: "obfs.type", Err: errors.New("unsupported obfuscation type")}
 	}
