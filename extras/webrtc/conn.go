@@ -708,6 +708,8 @@ type rtpMediaState struct {
 	audioTS         uint32
 	videoFrameID    uint32
 	transportCCSeq  uint32 // RFC 8888 transport sequence counter (starts at 1 like Chrome libwebrtc)
+	fragSeq         uint32 // Fragment ID counter for VP8 datagram splitting
+	fragReasm       rtpFragReassembler
 	srtcpIndex      uint32
 
 	txVideoPackets uint32
@@ -1270,6 +1272,10 @@ func wrapMediaRTPWithCipher(out []byte, payload []byte, media *rtpMediaState, no
 }
 
 func wrapMediaPacketWithCipher(out []byte, payload []byte, media *rtpMediaState, now time.Time, forceAudio bool, explicitSameTS bool, explicitMarker *bool, videoKeepalive bool, tx *srtpContext) int {
+	return wrapMediaPacketWithMeta(out, payload, media, now, forceAudio, explicitSameTS, explicitMarker, videoKeepalive, nil, tx)
+}
+
+func wrapMediaPacketWithMeta(out []byte, payload []byte, media *rtpMediaState, now time.Time, forceAudio bool, explicitSameTS bool, explicitMarker *bool, videoKeepalive bool, fragMeta *[2]byte, tx *srtpContext) int {
 	if tx == nil || tx.cipher == nil || len(payload) > len(out)-64 {
 		return 0
 	}
@@ -1346,6 +1352,13 @@ func wrapMediaPacketWithCipher(out []byte, payload []byte, media *rtpMediaState,
 			}
 			fillJunk(out[mediaPayloadOffset:mediaPayloadOffset+kvLen], seq, ts)
 			totalLen = mediaPayloadOffset + kvLen
+		} else if fragMeta != nil {
+			out[29] = vp8FragXByte
+			out[31] = fragMeta[0]
+			out[32] = fragMeta[1]
+			mediaPayloadOffset = 28 + 3 + rtpFragHeaderLen
+			copy(out[mediaPayloadOffset:], payload)
+			totalLen = mediaPayloadOffset + len(payload)
 		} else {
 			out[29] = vp8DataXByte
 			mediaPayloadOffset = 28 + 3
@@ -1423,6 +1436,10 @@ func finishWrappedRTP(out []byte, headerExtLen, totalLen int, payloadOctets uint
 // unwrapRTPPacketWithMetaCiphers decrypts and strips RTP/SRTP framing, header extensions, RFC 3550 padding,
 // and Opus/VP8 descriptors using the active (or grace-window previous) DTLS-SRTP receive context.
 func unwrapRTPPacketWithMetaCiphers(dst []byte, raw []byte, rx, prevRx *srtpContext, nowNs, prevUntilNs int64) (int, uint32, uint16, bool) {
+	return unwrapRTPPacketWithFrag(dst, raw, rx, prevRx, nil, nowNs, prevUntilNs)
+}
+
+func unwrapRTPPacketWithFrag(dst []byte, raw []byte, rx, prevRx *srtpContext, frag *rtpFragReassembler, nowNs, prevUntilNs int64) (int, uint32, uint16, bool) {
 	if rx == nil {
 		return 0, 0, 0, false
 	}
@@ -1485,6 +1502,21 @@ func unwrapRTPPacketWithMetaCiphers(dst []byte, raw []byte, rx, prevRx *srtpCont
 	} else if (pt == PayloadTypeVP8Video || pt == 96) && plainEnd >= plainStart+3 && (decrypted[plainStart]&0xEF) == vp8ContinuationByte {
 		if decrypted[plainStart+1] == vp8KeepaliveXByte {
 			return 0, ssrc, seq, true
+		}
+		if decrypted[plainStart+1] == vp8FragXByte {
+			if frag == nil || plainEnd < plainStart+3+rtpFragHeaderLen {
+				return 0, ssrc, seq, true
+			}
+			fragID := decrypted[plainStart+3]
+			meta := decrypted[plainStart+4]
+			fragIdx := meta >> 4
+			fragTotal := meta & 0x0F
+			chunk := decrypted[plainStart+3+rtpFragHeaderLen : plainEnd]
+			reasmLen, ready := frag.push(dst, fragID, fragIdx, fragTotal, chunk, nowNs)
+			if !ready {
+				return 0, ssrc, seq, true
+			}
+			return reasmLen, ssrc, seq, true
 		}
 		plainStart += 3
 	}
@@ -2369,6 +2401,35 @@ func wrapAndSendRTP(conn net.PacketConn, addr net.Addr, p []byte, media *rtpMedi
 	if tx == nil {
 		return false, false, errSRTPNotReady
 	}
+	if !forceAudio && !videoKeepalive && explicitMarker == nil && len(p) > maxRTPFragPayload {
+		if chunks := splitRTPPayload(p, maxRTPFragPayload); len(chunks) >= 2 {
+			fragID := uint8(atomic.AddUint32(&media.fragSeq, 1))
+			total := uint8(len(chunks))
+			var lastErr error
+			lastMarker := false
+			for i, chunk := range chunks {
+				sliceSameTS := i > 0
+				fragMeta := [2]byte{fragID, (uint8(i) << 4) | total}
+				bufPtr := rtpBufferPool.Get().(*[]byte)
+				buf := *bufPtr
+				wrappedLen := wrapMediaPacketWithMeta(buf, chunk, media, now, false, sliceSameTS, nil, false, &fragMeta, tx)
+				if wrappedLen <= 0 {
+					rtpBufferPool.Put(bufPtr)
+					return false, false, errSRTPNotReady
+				}
+				lastMarker = wrappedLen > 1 && (buf[1]&0x80) != 0
+				_, err := conn.WriteTo(buf[:wrappedLen], addr)
+				rtpBufferPool.Put(bufPtr)
+				if err != nil {
+					lastErr = err
+				}
+			}
+			if lastErr == nil && sched != nil {
+				atomic.StoreInt64(&sched.lastVideoTxNano, now.UnixNano())
+			}
+			return true, lastMarker, lastErr
+		}
+	}
 	bufPtr := rtpBufferPool.Get().(*[]byte)
 	buf := *bufPtr
 	wrappedLen := wrapMediaPacketWithCipher(buf, p, media, now, forceAudio, sameTS, explicitMarker, videoKeepalive, tx)
@@ -2861,7 +2922,7 @@ func (c *ServerPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) 
 			// Valid RTP Data Packet: verify AEAD tag + ROC, strip extensions, padding, and Opus/VP8 framing
 			now := c.now()
 			nowNs := now.UnixNano()
-			payloadLen, peerSSRC, peerSeq, ok := unwrapRTPPacketWithMetaCiphers(p, raw, pair.rx, pair.prevRx, nowNs, pair.prevRxUntilNs)
+			payloadLen, peerSSRC, peerSeq, ok := unwrapRTPPacketWithFrag(p, raw, pair.rx, pair.prevRx, &sess.media.fragReasm, nowNs, pair.prevRxUntilNs)
 			if !ok {
 				c.readMutex.Unlock()
 				continue
@@ -3703,7 +3764,7 @@ func (c *ClientPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) 
 
 			now := c.now()
 			nowNs := now.UnixNano()
-			payloadLen, peerSSRC, peerSeq, ok := unwrapRTPPacketWithMetaCiphers(p, raw, pair.rx, pair.prevRx, nowNs, pair.prevRxUntilNs)
+			payloadLen, peerSSRC, peerSeq, ok := unwrapRTPPacketWithFrag(p, raw, pair.rx, pair.prevRx, &c.media.fragReasm, nowNs, pair.prevRxUntilNs)
 			if !ok {
 				c.readMutex.Unlock()
 				continue
