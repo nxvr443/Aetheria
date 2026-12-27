@@ -1,110 +1,112 @@
-# 🚀 Aetheria Quick Start Guide
+# Быстрый старт (Aetheria)
 
-Руководство по быстрому развёртыванию и настройке узла **Aetheria Stealth QUIC Protocol**.
+Руководство по развёртыванию и базовой настройке узла Aetheria.
 
----
+## 1. Установка и первый запуск
 
-## ⚡ 1. Развёртывание за 1 минуту (Zero-Touch Setup)
+Скачайте готовый бинарник из [GitHub Releases](https://github.com/nxvr443/Aetheria/releases) или соберите из исходников:
 
-Начиная с последней версии, Aetheria умеет **автоматически определять публичный IPv4-адрес** вашего сервера через надёжные независимые детекторы (ipify, icanhazip, ifconfig.me). 
-
-Вам больше не нужно вручную вводить IP-адрес или редактировать сложные конфигурационные файлы YAML!
-
-### Шаг 1: Сборка или загрузка бинарника
 ```bash
-# Клонируем репозиторий
 git clone https://github.com/nxvr443/Aetheria.git
 cd Aetheria
 
-# Собираем оптимизированный бинарник
-go build -ldflags="-s -w" -o aetheria ./app
+go build -trimpath -ldflags="-s -w" -o aetheria ./app
 ```
 
-### Шаг 2: Автоматическая генерация конфигурации
-Просто запустите команду:
+Сгенерируйте конфигурацию сервера и клиента:
+
 ```bash
 ./aetheria quick-setup --preset webrtc
 ```
 
-**Что происходит под капотом:**
-1. 🌐 Aetheria сама отправляет быстрый запрос и находит публичный IPv4 вашего VPS.
-2. 🔒 Генерирует надёжные самоподписанные TLS-сертификаты с маскировкой под `bing.com` (или любой другой SNI) и вычисляет контрольный хэш `pinSHA256`.
-3. 🛡️ Активирует пресет **WebRTC v2 Stealth** (RFC 7983): порты `3478`, `19302` и диапазон `50000-50050` для защиты от блокировок провайдерами.
-4. 📄 Создаёт готовые файлы `server.yaml` и `client.yaml`.
-5. 📱 Выводит готовую ссылку `aetheria://` и **терминальный QR-код** прямо в консоль!
+Команда `quick-setup` выполняет следующие шаги:
 
-### Шаг 3: Запуск сервера
+1. Определяет внешний IPv4 сервера (через `ipify`, `icanhazip` или `ifconfig.me`).
+2. Генерирует самоподписанные ECDSA TLS-сертификаты под `bing.com` (или указанный `--sni`) и считает `pinSHA256`.
+3. Включает WebRTC-маскировку (`obfs.type: webrtc`, `strict: true`) на UDP `3478` (либо на порту/диапазоне из `--port` и `--ports`).
+4. Сохраняет `server.yaml` и `client.yaml`.
+5. Выводит ссылку `aetheria://` и QR-код в терминал.
+
+Запустите сервер:
+
 ```bash
 ./aetheria server -c server.yaml
 ```
-Отсканируйте появившийся QR-код камерой приложения **Aetheria Android** — и защищённый туннель сразу готов к работе! 🚀
+
+QR-код можно сразу отсканировать в [`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A) на Android, либо запустить `./aetheria client -c client.yaml` на ПК.
 
 ---
 
-## ⚙️ 2. Когда и как указывать параметр `--ip`
+## 2. Когда указывать `--ip` и `--ports`
 
-Параметр `--ip` является **полностью опциональным**. Если он не передан, Aetheria автоматически определит внешний IPv4 вашего сервера.
+Оба флага опциональны:
 
-Однако есть ситуации, когда `--ip` стоит передать вручную:
+- Без `--ip` внешний IPv4 определяется автоматически.
+- Без `--ports` пресет `webrtc` слушает один UDP-порт `3478`. Добавление `--ports 20000-20050` включает userspace multi-port и миграцию / реактивный TOTP port hopping.
 
-| Сценарий | Пример команды | Для чего |
+| Сценарий | Команда | Назначение |
 | :--- | :--- | :--- |
-| **Свой домен или DDNS** | `./aetheria quick-setup --ip vpn.example.com --preset webrtc` | Позволяет клиентам подключаться по доменному имени, а не по голому IP |
-| **Несколько IP на сервере** | `./aetheria quick-setup --ip 198.51.100.24 --preset webrtc` | Если у VPS несколько сетевых интерфейсов или IP-адресов |
-| **Сервер за NAT / Роутером** | `./aetheria quick-setup --ip 203.0.113.50 --preset webrtc` | Если сервер стоит дома/в офисе, а на роутере настроен Port Forwarding |
-| **Тестирование на localhost** | `./aetheria quick-setup --ip 127.0.0.1 --preset webrtc` | Для локальной отладки между двумя процессами на одном ПК |
+| Домен или DDNS | `./aetheria quick-setup --ip vpn.example.com --preset webrtc` | Подключение клиентов по домену вместо IP |
+| Прыжки по портам | `./aetheria quick-setup --preset webrtc --ports 20000-20050` | Userspace multi-port, STUN-миграция и TOTP port hopping |
+| Несколько IP | `./aetheria quick-setup --ip 198.51.100.24 --preset webrtc` | Явный выбор нужного внешнего IP |
+| Сервер за NAT | `./aetheria quick-setup --ip 203.0.113.50 --preset webrtc` | Внешний WAN IP роутера при пробросе портов |
+| Локальный тест | `./aetheria quick-setup --ip 127.0.0.1 --preset webrtc` | Отладка клиента и сервера на одной машине |
 
 ---
 
-## 🎛️ 3. Полезные флаги `aetheria quick-setup`
+## 3. Основные флаги `quick-setup`
 
-* `--ip <string>` — адрес сервера (IP или домен). Если опущен — определяется автоматически.
-* `--preset <string>` — пресет маскировки:
-  * `webrtc` (рекомендуется) — открывает стандартные VoIP-порты STUN/WebRTC (3478, 19302) и пул 50000–50050.
-* `--sni <domain>` — маскировочный домен (по умолчанию: `bing.com`).
-* `--port <int>` — основной порт прослушивания (по умолчанию: `443`, либо `3478` для WebRTC).
-* `--auth <password>` — пароль для подключения клиентов (если опущен — генерируется надёжный 24-значный hex-пароль).
-* `--dir <path>` — каталог для сохранения сгенерированных файлов (по умолчанию текущая папка `.`).
-* `--qr=false` — отключить вывод терминального QR-кода.
-* `--service` — автоматически установить и активировать сервер как постоянную 24/7 службу Systemd (требуется sudo).
-* `--strict` — строгий стелс-режим (по умолчанию: `true`). Молча дропает не-WebRTC пакеты, делая сервер невидимым для активных зондов ТСПУ/РКН.
-* `--overwrite` — перезаписать существующие файлы конфигурации, если они уже есть в папке.
+- `--ip <string>` — IP или домен сервера (по умолчанию: автоопределение)
+- `--preset <string>` — `webrtc` или `voice` (по умолчанию WebRTC на UDP `3478`)
+- `--obfs <string>` — `webrtc` или `none` (по умолчанию: `webrtc`)
+- `--sni <domain>` — маскировочный SNI-домен (по умолчанию: `bing.com`)
+- `--port <int>` — основной порт прослушивания (по умолчанию: `443`, с `--preset webrtc` — `3478`)
+- `--ports <string>` — опциональный диапазон UDP-портов для port hopping (например, `20000-20050`, до 512 доп. портов в userspace)
+- `--auth <password>` — пароль клиента (по умолчанию: случайная 24-символьная hex-строка)
+- `--dir <path>` — каталог для сохранения конфигов (по умолчанию: `.`)
+- `--qr=false` — отключить вывод QR-кода
+- `--service` — установить и запустить systemd-службу (Linux, нужен root)
+- `--strict` — молча отбрасывать неавторизованные / немаскированные пакеты (по умолчанию: `true`)
+- `--overwrite` — перезаписывать существующие файлы
 
 ---
 
-## 🛡️ 4. Автозапуск через Systemd (Zero-Downtime)
+## 4. Служба Systemd
 
-Чтобы сервер работал 24/7 в фоне и автоматически перезапускался при перезагрузке VPS, Aetheria умеет настраивать всё полностью в автоматическом режиме:
+Настройка и запуск systemd-службы одной командой:
 
-### Способ 1: Одной командой при настройке (Рекомендуется)
 ```bash
-# Сам определяет IP, генерирует ключи, создает юнит systemd и запускает сервер в фоне:
 sudo ./aetheria quick-setup --preset webrtc --service
 ```
 
-### Способ 2: Для уже сгенерированного сервера
-Если вы уже создали `server.yaml`:
+Установка из уже готового `server.yaml`:
+
 ```bash
 sudo ./aetheria service install
 ```
-Aetheria сама:
-* Скопирует бинарник в `/usr/local/bin/aetheria`
-* Перенесет конфиги и сертификаты в `/etc/aetheria/`
-* Создаст юнит `/etc/systemd/system/aetheria.service` с лимитами `LimitNOFILE=65535`
-* Выполнит `systemctl daemon-reload` и активирует автозапуск `systemctl enable --now aetheria`
 
-### Управление службой в любой момент
+Команда копирует бинарник в `/usr/local/bin/aetheria`, конфиги и сертификаты в `/etc/aetheria/`, создаёт `/etc/systemd/system/aetheria.service` и включает автозапуск.
+
+Управление службой:
+
 ```bash
-sudo aetheria service status      # Посмотреть статус работы
-sudo aetheria service logs        # Смотреть логи в реальном времени
-sudo aetheria service restart     # Перезапустить сервер
-sudo aetheria service stop        # Остановить сервер
-sudo aetheria service uninstall   # Полностью удалить службу
+sudo aetheria service status
+sudo aetheria service logs
+sudo aetheria service restart
+sudo aetheria service stop
+sudo aetheria service uninstall
 ```
 
-### Способ 3: Развёртывание на чистом VPS в 1 клик
+Установка на чистый VPS в одну строку:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/nxvr443/Aetheria/main/scripts/install.sh | sudo bash
 ```
 
-Готово! Ваш узел Aetheria работает на полной мощности с непрерывным WebRTC-морфингом трафика.
+---
+
+## 5. Панель управления и клиенты
+
+- **Панель и Telegram-бот:** [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel) — подключается к локальному `trafficStats` Control API (поддерживает `trafficStats.hideReqAddr: true`).
+- **Android:** [`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A).
+- **Windows GUI:** [`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W) — десктопный клиент на Wails v2 с режимами TUN и системного прокси, маршрутизацией v2 и `tun.route.excludeProcess`.

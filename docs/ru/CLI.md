@@ -1,133 +1,144 @@
-# 💻 Aetheria CLI Command Reference
+# Справочник по CLI (Aetheria)
 
-Справочник по командам интерфейса командной строки (CLI) узла **Aetheria**.
+Справочник по командам `aetheria`.
 
----
+## Синтаксис
 
-## 📋 Общий синтаксис
 ```bash
 ./aetheria [command] [flags]
 ```
 
+Основные глобальные флаги:
+
+- `-c`, `--config <path>` — путь к файлу конфигурации
+- `--log-level <debug|info|warn|error>` — уровень логирования
+- `--webrtc-trace <file>` — запись трассировки WebRTC-пакетов
+- `--webrtc-trace-max <int>` — лимит пакетов для трассировки
+
 ---
 
-## 🛠️ Основные команды
+## Команды
 
-### 1. `quick-setup` (алиас: `init-pair`)
-Быстрое создание готовой связки сервера и клиента, сертификатов и ссылки подключения:
+### `quick-setup` (алиас: `init-pair`)
+
+Генерирует пару `server.yaml` и `client.yaml`, самоподписанные ECDSA TLS-сертификаты и ссылку `aetheria://`:
+
 ```bash
-# Автоматическая настройка с автоопределением публичного IPv4:
+# Автоопределение внешнего IPv4, UDP 3478, WebRTC-маскировка
 ./aetheria quick-setup --preset webrtc
 
-# Настройка с указанием своего домена или IP:
-./aetheria quick-setup --ip vpn.example.com --preset webrtc
+# Указание домена и диапазона портов для port hopping
+./aetheria quick-setup --ip vpn.example.com --preset webrtc --ports 20000-20050
 
-# Настройка с кастомным SNI и своим паролем:
-./aetheria quick-setup --sni cloudflare.com --auth "MySuperPass123" --preset webrtc
+# Кастомный SNI, пароль и установка systemd-службы (Linux)
+sudo ./aetheria quick-setup --sni cloudflare.com --auth "MySuperPass123" --preset webrtc --service
 ```
 
-**Флаги:**
-* `--ip <string>`: публичный IP или домен сервера (по умолчанию: автоопределение).
-* `--preset <string>`: пресет маскировки (`webrtc` для эмуляции STUN/DTLS/RTP).
-* `--port <int>`: порт прослушивания (по умолчанию: `443`, для WebRTC: `3478`).
-* `--sni <string>`: маскировочный SNI-домен (по умолчанию: `bing.com`).
-* `--auth <string>`: пароль клиента (по умолчанию: случайный hex-токен).
-* `--dir <path>`: целевая директория для сохранения файлов (по умолчанию: `.`).
-* `--qr`: отображать терминальный QR-код для импорта (по умолчанию: `true`).
-* `--service`: автоматически установить и активировать как 24/7 службу Systemd (по умолчанию: `false`).
-* `--overwrite`: перезаписывать существующие файлы без ошибки (по умолчанию: `false`).
+Флаги:
+
+- `--ip <string>` — IP или домен сервера (по умолчанию: автоопределение внешнего IPv4)
+- `--preset <string>` — пресет (`webrtc` или `voice`; по умолчанию WebRTC на UDP `3478`)
+- `--obfs <string>` — тип обфускации: `webrtc` или `none` (по умолчанию: `webrtc`)
+- `--port <int>` — основной порт прослушивания (по умолчанию: `443`, с `--preset webrtc` — `3478`)
+- `--ports <string>` — опциональный диапазон UDP-портов для port hopping (например, `20000-20050`)
+- `--sni <string>` — маскировочный SNI-домен (по умолчанию: `bing.com`)
+- `--auth <string>` — пароль клиента (по умолчанию: случайная hex-строка)
+- `--strict` — молча отбрасывать неавторизованные / немаскированные пакеты (по умолчанию: `true`)
+- `--dir <path>` — директория для сохранения файлов (по умолчанию: `.`)
+- `--qr` — выводить QR-код в терминал (по умолчанию: `true`)
+- `--service` — установить и включить systemd-службу на Linux (по умолчанию: `false`, нужен root)
+- `--overwrite` — перезаписывать существующие файлы (по умолчанию: `false`)
 
 ---
 
-### 2. `service` (Управление фоновой службой Systemd)
-Управление автозапуском и работой сервера в фоне на Linux:
-```bash
-# Установка и активация службы из текущей папки:
-sudo ./aetheria service install
+### `service`
 
-# Установка с явным указанием пути к конфигурации:
+Управление systemd-службой на Linux:
+
+```bash
+sudo ./aetheria service install
 sudo ./aetheria service install -c /etc/aetheria/server.yaml
 
-# Просмотр статуса работы:
 sudo aetheria service status
-
-# Просмотр логов в реальном времени (journalctl):
 sudo aetheria service logs
-
-# Перезапуск службы:
 sudo aetheria service restart
-
-# Остановка службы:
 sudo aetheria service stop
-
-# Полное удаление службы из автозапуска:
 sudo aetheria service uninstall
 ```
 
 ---
 
-### 3. `server`
-Запуск узла в режиме сервера:
-```bash
-# Запуск с указанием конфигурационного файла:
-./aetheria server -c /etc/aetheria/server.yaml
+### `server`
 
-# Запуск с подробным выводом отладочных логов:
+Запуск в режиме сервера:
+
+```bash
+./aetheria server -c /etc/aetheria/server.yaml
 ./aetheria server -c server.yaml --log-level debug
 ```
 
-**Основные параметры `server.yaml`:**
-* `listen`: сокет прослушивания (`:3478`, `:443` и т.д.).
-* `webrtc`: параметры WebRTC-морфинга (активация, пул портов, интервал ICE Restart).
-* `auth`: тип авторизации (`password` или встроенная база пользователей).
-* `tls`: пути к сертификату и приватному ключу.
-* `trafficStats`: встроенный HTTP-монитор сессий и веб-панель.
-* `bot`: встроенный Telegram-бот для управления пользователями и выдачи ключей.
+Основные секции `server.yaml`:
+
+- `listen` — сокет прослушивания и опциональные диапазоны для port hopping (например, `:3478` или `:3478,20000-20050`)
+- `obfs` — транспортная маскировка (`type: webrtc`, `strict: true`)
+- `auth` — статическая авторизация (`password`, `userpass`, `http` или `command`)
+- `tls` — пути к сертификату и приватному ключу (`cert`, `key`, `sniGuard`)
+- `masquerade` — HTTP/proxy маскировка для TCP-запросов
+- `trafficStats` — локальный HTTP/JSON Control API и веб-монитор (`listen`, `secret`, `hideReqAddr: true`)
 
 ---
 
-### 4. `client`
-Запуск Aetheria в режиме локального прокси-клиента (Linux / Windows / macOS):
+### `client`
+
+Запуск в режиме клиента (SOCKS5, HTTP-прокси и TUN на Linux / Windows / macOS):
+
 ```bash
-# Запуск из файла конфигурации:
 ./aetheria client -c client.yaml
-
-# Запуск напрямую по ссылке подключения:
-./aetheria client -s "aetheria://token@198.51.100.24:3478/?obfs=webrtc"
+./aetheria client -c client.yaml --qr
 ```
-Поднимает локальный SOCKS5 (по умолчанию `127.0.0.1:1080`) и HTTP-прокси (`127.0.0.1:8080`) для перенаправления приложений в туннель.
+
+Поддерживает локальный SOCKS5, HTTP-прокси, TUN (включая `tun.route.excludeProcess` для исключения процессов), STUN-миграцию при прыжках портов и реактивный TOTP backup port hopping при заданном диапазоне портов.
 
 ---
 
-### 5. `share`
-Генерация ссылки `aetheria://` и терминального QR-кода из готового клиентского файла:
+### `share`
+
+Генерирует ссылку `aetheria://` и опциональный QR-код из готового конфига:
+
 ```bash
 ./aetheria share -c client.yaml --qr
 ```
 
 ---
 
-### 6. `speedtest`
-Встроенный тест скорости прямо внутри туннеля Aetheria без обращения к внешним сайтам Speedtest:
+### `speedtest`
+
+Тест пропускной способности и задержки внутри туннеля:
+
 ```bash
 ./aetheria speedtest -c client.yaml
 ```
 
 ---
 
-### 7. `version`
-Просмотр текущей версии ядра и протокола:
+### `version`
+
+Выводит текущую версию и параметры сборки:
+
 ```bash
 ./aetheria version
 ```
 
 ---
 
-## 🤖 Встроенный Telegram Bot (Администрирование)
+## Control API и управление (`Aetheria-Panel`)
 
-Если в `server.yaml` настроен блок `bot`, сервер запускает собственного Telegram-бота для удалённого управления:
-* `/start` — приветствие и статус ноды.
-* `/add <имя>` — мгновенная генерация нового пользователя, выдача персональной ссылки `aetheria://` и QR-кода.
-* `/revoke <имя>` — отзыв доступа и блокировка ключа.
-* `/list` — список всех активных пользователей и выданных ключей.
-* `/kick <ip>` — сброс зависшей сессии в реальном времени.
+Встроенный Telegram-бот был удалён из ядра в версии `v2.2.0`, чтобы не перегружать транспортный бинарник.
+
+При включённом `trafficStats` в `server.yaml` узел поднимает HTTP/JSON Control API (авторизация через заголовок `Authorization`):
+
+- `GET /health` — статус узла, версия, `obfs`, `strict`, `hide_req_addr` и `uptime_sec`
+- `GET /users`, `POST /users`, `DELETE /users/{id}` — динамическое управление пользователями в памяти (обновляет STUN-секреты и кикает отозванные сессии)
+- `GET /traffic`, `GET /traffic/history`, `GET /online`, `GET /dump/streams`, `POST /kick` — телеметрия и список активных потоков (при `trafficStats.hideReqAddr: true` целевые адреса скрываются как `[redacted]`)
+
+Для полноценной веб-панели, хранения базы пользователей, подписок и Telegram-бота используйте [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel).

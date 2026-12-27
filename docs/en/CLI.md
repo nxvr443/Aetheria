@@ -1,133 +1,144 @@
-# 💻 Aetheria CLI Command Reference
+# Aetheria CLI Reference
 
-Comprehensive command-line interface (CLI) reference for **Aetheria**.
+Command-line reference for `aetheria`.
 
----
+## Syntax
 
-## 📋 General Syntax
 ```bash
 ./aetheria [command] [flags]
 ```
 
+Common global flags:
+
+- `-c`, `--config <path>` — config file path
+- `--log-level <debug|info|warn|error>` — log verbosity
+- `--webrtc-trace <file>` — write WebRTC wire packet dissection trace
+- `--webrtc-trace-max <int>` — maximum packets recorded in wire trace
+
 ---
 
-## 🛠️ Commands
+## Commands
 
-### 1. `quick-setup` (alias: `init-pair`)
-Quickly generates paired server and client configs, self-signed TLS certificates, and shareable links:
+### `quick-setup` (alias: `init-pair`)
+
+Generates paired `server.yaml` and `client.yaml` configs, self-signed ECDSA TLS certificates, and an `aetheria://` URI:
+
 ```bash
-# Automated setup with public IPv4 auto-detection:
+# Auto-detect public IPv4, UDP 3478, WebRTC obfuscation
 ./aetheria quick-setup --preset webrtc
 
-# Setup with custom domain or IP:
-./aetheria quick-setup --ip vpn.example.com --preset webrtc
+# Custom domain and UDP port-hopping range
+./aetheria quick-setup --ip vpn.example.com --preset webrtc --ports 20000-20050
 
-# Setup with custom SNI and password:
-./aetheria quick-setup --sni cloudflare.com --auth "MySuperPass123" --preset webrtc
+# Custom SNI, password, and systemd unit installation (Linux)
+sudo ./aetheria quick-setup --sni cloudflare.com --auth "MySuperPass123" --preset webrtc --service
 ```
 
-**Flags:**
-* `--ip <string>`: Server IP or hostname (default: auto-detected).
-* `--preset <string>`: Evasion preset (`webrtc` for STUN/DTLS/RTP emulation).
-* `--port <int>`: Listen port (default: `443`, or `3478` for WebRTC).
-* `--sni <string>`: Masquerade SNI domain (default: `bing.com`).
-* `--auth <string>`: Client auth token (default: random hex string).
-* `--dir <path>`: Output directory (default: `.`).
-* `--qr`: Display terminal QR code (default: `true`).
-* `--service`: Automatically install and enable as a 24/7 Systemd daemon (default: `false`, Linux only, requires sudo).
-* `--overwrite`: Overwrite existing files (default: `false`).
+Flags:
+
+- `--ip <string>` — server IP or hostname (default: auto-detected public IPv4)
+- `--preset <string>` — preset (`webrtc` or `voice`; defaults to WebRTC on UDP `3478`)
+- `--obfs <string>` — obfuscation type: `webrtc` or `none` (default: `webrtc`)
+- `--port <int>` — primary listen port (default: `443`, or `3478` with `--preset webrtc`)
+- `--ports <string>` — optional UDP port-hopping range (e.g. `20000-20050`)
+- `--sni <string>` — masquerade SNI domain (default: `bing.com`)
+- `--auth <string>` — client password (default: random hex string)
+- `--strict` — drop unmasked/unauthenticated packets silently (default: `true`)
+- `--dir <path>` — output directory (default: `.`)
+- `--qr` — print terminal QR code (default: `true`)
+- `--service` — install and enable systemd service on Linux (default: `false`, requires root)
+- `--overwrite` — overwrite existing files (default: `false`)
 
 ---
 
-### 2. `service` (Systemd Daemon Manager)
-Manage persistent background service on Linux:
-```bash
-# Install and enable service from current directory:
-sudo ./aetheria service install
+### `service`
 
-# Install specifying a custom config path:
+Manages the systemd unit on Linux:
+
+```bash
+sudo ./aetheria service install
 sudo ./aetheria service install -c /etc/aetheria/server.yaml
 
-# Check running status:
 sudo aetheria service status
-
-# Follow real-time service logs:
 sudo aetheria service logs
-
-# Restart service:
 sudo aetheria service restart
-
-# Stop service:
 sudo aetheria service stop
-
-# Completely remove service from systemd:
 sudo aetheria service uninstall
 ```
 
 ---
 
-### 3. `server`
-Runs Aetheria in server mode:
-```bash
-# Start with config file:
-./aetheria server -c /etc/aetheria/server.yaml
+### `server`
 
-# Start with debug log level:
+Runs Aetheria in server mode:
+
+```bash
+./aetheria server -c /etc/aetheria/server.yaml
 ./aetheria server -c server.yaml --log-level debug
 ```
 
-**Key `server.yaml` Sections:**
-* `listen`: Listen address (`:3478`, `:443`, etc.).
-* `webrtc`: WebRTC morphing settings (enabled, port pool, ICE restart interval).
-* `auth`: Auth type (`password` or user database).
-* `tls`: Paths to certificate and private key.
-* `trafficStats`: Built-in HTTP session inspector and web dashboard.
-* `bot`: Integrated Telegram bot for user management and key generation.
+Main `server.yaml` sections:
+
+- `listen` — listen address and optional port-hopping ranges (e.g. `:3478` or `:3478,20000-20050`)
+- `obfs` — transport framing (`type: webrtc`, `strict: true`)
+- `auth` — static authentication (`password`, `userpass`, `http`, or `command`)
+- `tls` — certificate paths and SNI guard (`cert`, `key`, `sniGuard`)
+- `masquerade` — HTTP/proxy fallback for TCP probes
+- `trafficStats` — local HTTP/JSON Control API and web monitor (`listen`, `secret`, `hideReqAddr: true`)
 
 ---
 
-### 4. `client`
-Runs Aetheria in local proxy client mode (Linux / Windows / macOS):
+### `client`
+
+Runs Aetheria in client mode (SOCKS5, HTTP proxy, and TUN on Linux / Windows / macOS):
+
 ```bash
-# Start from config file:
 ./aetheria client -c client.yaml
-
-# Start directly from URI:
-./aetheria client -s "aetheria://token@198.51.100.24:3478/?obfs=webrtc"
+./aetheria client -c client.yaml --qr
 ```
-Starts local SOCKS5 (default `127.0.0.1:1080`) and HTTP proxy (`127.0.0.1:8080`) listeners.
+
+Supports local SOCKS5, HTTP proxy, TUN (including `tun.route.excludeProcess`), STUN port-hopping migration, and reactive TOTP backup port hopping when a port range is configured.
 
 ---
 
-### 5. `share`
-Generates an `aetheria://` link and terminal QR code from an existing client config:
+### `share`
+
+Prints an `aetheria://` URI and optional terminal QR code from an existing config:
+
 ```bash
 ./aetheria share -c client.yaml --qr
 ```
 
 ---
 
-### 6. `speedtest`
-Performs an in-tunnel bandwidth and latency speedtest without third-party services:
+### `speedtest`
+
+Runs an in-tunnel bandwidth and latency test:
+
 ```bash
 ./aetheria speedtest -c client.yaml
 ```
 
 ---
 
-### 7. `version`
-Displays current core and protocol version information:
+### `version`
+
+Prints binary version and build metadata:
+
 ```bash
 ./aetheria version
 ```
 
 ---
 
-## 🤖 Built-in Telegram Bot (Administration)
+## Control API & Management (`Aetheria-Panel`)
 
-When the `bot` section is enabled in `server.yaml`, the server launches an administrative Telegram bot:
-* `/start` — Server status and welcome message.
-* `/add <name>` — Generates a new client with credentials, `aetheria://` link, and QR code.
-* `/revoke <name>` — Revokes user access and blocks authentication.
-* `/list` — Lists all registered users and issued keys.
-* `/kick <ip>` — Drops a live active session in real-time.
+The legacy embedded Telegram bot was removed in `v2.2.0` to keep the transport binary minimal.
+
+When `trafficStats` is enabled in `server.yaml`, the node exposes an HTTP/JSON Control API authenticated via the `Authorization` header:
+
+- `GET /health` — node status, version, `obfs`, `strict`, `hide_req_addr`, and `uptime_sec`
+- `GET /users`, `POST /users`, `DELETE /users/{id}` — runtime dynamic user management in memory (refreshes WebRTC STUN secrets and kicks revoked sessions)
+- `GET /traffic`, `GET /traffic/history`, `GET /online`, `GET /dump/streams`, `POST /kick` — telemetry and stream inspection (set `trafficStats.hideReqAddr: true` to redact destination addresses as `[redacted]`)
+
+For a persistent user database, web admin UI, subscriptions, and Telegram bot management, use [`Aetheria-Panel`](https://github.com/nxvr443/Aetheria-Panel).
