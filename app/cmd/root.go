@@ -167,7 +167,7 @@ func initFlags() {
 	rootCmd.PersistentFlags().StringVarP(&cfgFile, "config", "c", "", "config file")
 	rootCmd.PersistentFlags().StringVarP(&logLevel, "log-level", "l", envOrDefaultString(appLogLevelEnv, "HYSTERIA_LOG_LEVEL", "info"), "log level")
 	rootCmd.PersistentFlags().StringVarP(&logFormat, "log-format", "f", envOrDefaultString(appLogFormatEnv, "HYSTERIA_LOG_FORMAT", "console"), "log format")
-	rootCmd.PersistentFlags().BoolVar(&disableUpdateCheck, "disable-update-check", envOrDefaultBool(appDisableUpdateCheckEnv, "HYSTERIA_DISABLE_UPDATE_CHECK", true), "disable update check")
+	rootCmd.PersistentFlags().BoolVar(&disableUpdateCheck, "disable-update-check", envOrDefaultBool(appDisableUpdateCheckEnv, "HYSTERIA_DISABLE_UPDATE_CHECK", false), "disable update check (not recommended)")
 	rootCmd.PersistentFlags().StringVar(&webrtcTraceFile, "webrtc-trace", "", "write real WebRTC wire packet dissection trace to file")
 	rootCmd.PersistentFlags().IntVar(&webrtcTraceMax, "webrtc-trace-max", 0, "maximum packets recorded in live WebRTC wire trace")
 }
