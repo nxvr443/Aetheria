@@ -2105,6 +2105,8 @@ type ServerPacketConn struct {
 	dtlsLimiter        map[string]*ipRateBucket
 	stunLimiterMu      sync.Mutex
 	stunLimiter        map[string]*ipRateBucket
+	stunAuthIPMu       sync.Mutex
+	stunAuthIPs        map[string]int64
 
 	serverVideoSSRC      uint32
 	serverAudioSSRC      uint32
@@ -2173,6 +2175,7 @@ func wrapServerPacketConnCustom(conn net.PacketConn, cfg ServerConfig, nowFn fun
 		closeCh:              make(chan struct{}),
 		dtlsLimiter:          make(map[string]*ipRateBucket),
 		stunLimiter:          make(map[string]*ipRateBucket),
+		stunAuthIPs:          make(map[string]int64),
 	}
 
 	go spc.mediaAndCleanupWorker()
@@ -2259,6 +2262,77 @@ func (c *ServerPacketConn) allowIPRate(mu *sync.Mutex, limiter map[string]*ipRat
 	}
 
 	limiter[host] = &ipRateBucket{lastSec: nowSec, count: 1}
+	return true
+}
+
+const stunIPGraceWindow = 5 * time.Second
+
+func hostFromAddr(addr net.Addr) string {
+	host, _, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return addr.String()
+	}
+	return host
+}
+
+func (c *ServerPacketConn) recordSTUNAuthIP(addr net.Addr) {
+	if addr == nil {
+		return
+	}
+	host := hostFromAddr(addr)
+	nowNs := c.now().UnixNano()
+	windowNs := int64(stunIPGraceWindow)
+
+	c.stunAuthIPMu.Lock()
+	defer c.stunAuthIPMu.Unlock()
+	if c.stunAuthIPs == nil {
+		c.stunAuthIPs = make(map[string]int64)
+	}
+	if len(c.stunAuthIPs) >= maxRateLimiterIPs {
+		for k, ts := range c.stunAuthIPs {
+			if nowNs-ts > windowNs {
+				delete(c.stunAuthIPs, k)
+			}
+		}
+		if len(c.stunAuthIPs) >= maxRateLimiterIPs {
+			var oldestKey string
+			var oldestTs int64
+			first := true
+			for k, ts := range c.stunAuthIPs {
+				if first || ts < oldestTs {
+					oldestKey = k
+					oldestTs = ts
+					first = false
+				}
+			}
+			if !first {
+				delete(c.stunAuthIPs, oldestKey)
+			}
+		}
+	}
+	c.stunAuthIPs[host] = nowNs
+}
+
+func (c *ServerPacketConn) hasRecentSTUNAuthIP(addr net.Addr) bool {
+	if addr == nil {
+		return false
+	}
+	host := hostFromAddr(addr)
+	nowNs := c.now().UnixNano()
+
+	c.stunAuthIPMu.Lock()
+	defer c.stunAuthIPMu.Unlock()
+	if c.stunAuthIPs == nil {
+		return false
+	}
+	ts, ok := c.stunAuthIPs[host]
+	if !ok {
+		return false
+	}
+	if nowNs < ts || nowNs-ts > int64(stunIPGraceWindow) {
+		delete(c.stunAuthIPs, host)
+		return false
+	}
 	return true
 }
 
@@ -2547,10 +2621,14 @@ func (c *ServerPacketConn) feedDTLSPacket(raw []byte, addr net.Addr) {
 	addrKey := addr.String()
 	// Fail-closed in strict mode with configured STUN credentials:
 	// drop unauthenticated DTLS handshakes before generating certs or server flights.
+	// Allow a short same-IP grace window after an authenticated STUN packet to tolerate
+	// symmetric CGNAT source-port rotation between STUN and DTLS ClientHello.
 	if c.strict && c.hasSTUNAuth() {
 		val, loaded := c.sessions.Load(addrKey)
 		if !loaded || atomic.LoadUint32(&val.(*clientSession).state) == uint32(stateUnknown) {
-			return
+			if !c.hasRecentSTUNAuthIP(addr) {
+				return
+			}
 		}
 	}
 
@@ -3051,6 +3129,7 @@ func (c *ServerPacketConn) handleSTUNBindingRequest(raw []byte, addr net.Addr) (
 			}
 			if isAuth {
 				// Promote stateSignaled strictly AFTER STUN MESSAGE-INTEGRITY passes.
+				c.recordSTUNAuthIP(addr)
 				atomic.StoreUint32(&sess.state, uint32(stateSignaled))
 				if username != "" {
 					c.bindSessionICEUser(sess, username)
