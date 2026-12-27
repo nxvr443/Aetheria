@@ -357,8 +357,8 @@ func (c *clientConfig) wrapObfs(conn net.PacketConn) (net.PacketConn, error) {
 				minP, e1 := strconv.ParseUint(strings.TrimSpace(aStr), 10, 16)
 				maxP, e2 := strconv.ParseUint(strings.TrimSpace(bStr), 10, 16)
 				if e1 == nil && e2 == nil && minP > 0 && maxP >= minP {
-					if cpc, ok := wc.(*webrtc.ClientPacketConn); ok {
-						cpc.SetBackupPortRange(uint16(minP), uint16(maxP), webrtc.DefaultTOTPPortBucket)
+					if bh, ok := wc.(interface{ SetBackupPortRange(uint16, uint16, time.Duration) }); ok {
+						bh.SetBackupPortRange(uint16(minP), uint16(maxP), webrtc.DefaultTOTPPortBucket)
 						logger.Info("enabled WebRTC TOTP backup port hopping", zap.Uint16("minPort", uint16(minP)), zap.Uint16("maxPort", uint16(maxP)))
 					}
 				} else {

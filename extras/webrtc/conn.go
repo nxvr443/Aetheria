@@ -2437,11 +2437,14 @@ func (c *ServerPacketConn) SendAudioRTCPCompound(addr net.Addr) error {
 	if sess == nil {
 		return errSRTPNotReady
 	}
+	sess.keySwapMu.RLock()
 	pair := sess.srtp.Load()
 	if pair == nil || pair.tx == nil {
+		sess.keySwapMu.RUnlock()
 		return errSRTPNotReady
 	}
 	pkt := buildSRTCPCompoundReport(&sess.media, c.now(), true, false, pair.tx)
+	sess.keySwapMu.RUnlock()
 	_, err := c.Conn.WriteTo(pkt, addr)
 	return err
 }
@@ -2455,11 +2458,17 @@ func (c *ServerPacketConn) SendTWCCFeedback(addr net.Addr) error {
 	if sess == nil {
 		return errSRTPNotReady
 	}
+	sess.keySwapMu.RLock()
 	pair := sess.srtp.Load()
+	var pkt []byte
+	if pair != nil && pair.tx != nil {
+		pkt = buildSRTCPTransportCCFeedback(&sess.media, pair.tx)
+	}
+	sess.keySwapMu.RUnlock()
 	if pair == nil || pair.tx == nil {
 		return errSRTPNotReady
 	}
-	if pkt := buildSRTCPTransportCCFeedback(&sess.media, pair.tx); len(pkt) > 0 {
+	if len(pkt) > 0 {
 		_, err := c.Conn.WriteTo(pkt, addr)
 		return err
 	}
@@ -2790,7 +2799,11 @@ func (c *ServerPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) 
 			queued := sess.media.recordPeerRTP(peerSSRC, peerSeq, peerTS, pt == PayloadTypeVP8Video || pt == 96, raw, now)
 			var dynTWCC []byte
 			if !c.disableAutoKeepalive && queued >= 16 {
-				dynTWCC = sess.sched.maybeDynamicTWCC(&sess.media, queued, nowNs, pair.tx)
+				sess.keySwapMu.RLock()
+				if txPair := sess.srtp.Load(); txPair != nil && txPair.tx != nil {
+					dynTWCC = sess.sched.maybeDynamicTWCC(&sess.media, queued, nowNs, txPair.tx)
+				}
+				sess.keySwapMu.RUnlock()
 			}
 
 			c.readMutex.Unlock()
@@ -3523,6 +3536,7 @@ func (c *ClientPacketConn) handleIncomingSTUNResponse(msg *stun.Message) {
 	c.stunMu.Unlock()
 
 	if msg.Type == stun.BindingSuccess {
+		c.noteValidInbound(c.now().UnixNano())
 		if ackCh != nil && (!hasReq || msg.TransactionID == reqID) {
 			select {
 			case ackCh <- struct{}{}:
@@ -3679,7 +3693,7 @@ func (c *ClientPacketConn) SendRTCPCompound(addr net.Addr, includeFeedback bool)
 	if len(pkt) == 0 {
 		return errSRTPNotReady
 	}
-	_, err := c.Conn.WriteTo(pkt, addr)
+	_, err := c.Conn.WriteTo(pkt, c.applyBackupAddr(addr))
 	return err
 }
 
@@ -3702,7 +3716,7 @@ func (c *ClientPacketConn) SendAudioRTCPCompound(addr net.Addr) error {
 	if len(pkt) == 0 {
 		return errSRTPNotReady
 	}
-	_, err := c.Conn.WriteTo(pkt, addr)
+	_, err := c.Conn.WriteTo(pkt, c.applyBackupAddr(addr))
 	return err
 }
 
@@ -3722,7 +3736,7 @@ func (c *ClientPacketConn) SendTWCCFeedback(addr net.Addr) error {
 	}
 	c.keySwapMu.RUnlock()
 	if len(pkt) > 0 {
-		_, err := c.Conn.WriteTo(pkt, addr)
+		_, err := c.Conn.WriteTo(pkt, c.applyBackupAddr(addr))
 		return err
 	}
 	return nil
@@ -3741,7 +3755,7 @@ func (c *ClientPacketConn) SendSTUNConsentCheck(addr net.Addr) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.Conn.WriteTo(req, addr)
+	_, err = c.Conn.WriteTo(req, c.applyBackupAddr(addr))
 	return err
 }
 
