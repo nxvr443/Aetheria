@@ -1,40 +1,35 @@
-FROM golang:1-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1-alpine AS builder
 
-# GOPROXY is disabled by default, use:
-# docker build --build-arg GOPROXY="https://goproxy.io" ...
-# to enable GOPROXY.
 ARG GOPROXY=""
+ARG VERSION="dev"
+ARG TARGETOS="linux"
+ARG TARGETARCH="amd64"
+ARG TARGETVARIANT=""
 
-ENV GOPROXY ${GOPROXY}
+ENV GOPROXY=${GOPROXY} \
+    CGO_ENABLED=0
 
-COPY . /go/src/github.com/apernet/hysteria
-
-WORKDIR /go/src/github.com/apernet/hysteria
+WORKDIR /src
+COPY . .
 
 RUN set -ex \
-    && apk add git build-base bash python3 \
-    && python hyperbole.py build -r \
-    && mv ./build/hysteria-* /go/bin/hysteria
+    && GOARM="" \
+    && if [ "$TARGETARCH" = "arm" ]; then GOARM="${TARGETVARIANT#v}"; fi \
+    && PKG="github.com/apernet/hysteria/app/v2/cmd" \
+    && LDFLAGS="-s -w -X $PKG.appVersion=$VERSION -X $PKG.appType=release -X $PKG.appPlatform=$TARGETOS -X $PKG.appArch=$TARGETARCH" \
+    && GOOS="$TARGETOS" GOARCH="$TARGETARCH" GOARM="$GOARM" go build -trimpath -ldflags="$LDFLAGS" -o /out/aetheria ./app
 
-# multi-stage builds to create the final image
-FROM alpine AS dist
+FROM alpine:latest AS dist
 
-# set up nsswitch.conf for Go's "netgo" implementation
-# - https://github.com/golang/go/blob/go1.9.1/src/net/conf.go#L194-L275
-# - docker run --rm debian:stretch grep '^hosts:' /etc/nsswitch.conf
 RUN if [ ! -e /etc/nsswitch.conf ]; then echo 'hosts: files dns' > /etc/nsswitch.conf; fi
 
-# bash is used for debugging, tzdata is used to add timezone information.
-# iptables and nftables are used to change firewall rules.
-# Install ca-certificates to ensure no CA certificate errors.
-#
-# Do not try to add the "--no-cache" option when there are multiple "apk"
-# commands, this will cause the build process to become very slow.
 RUN set -ex \
     && apk upgrade \
-    && apk add bash tzdata ca-certificates iptables nftables \
+    && apk add tzdata ca-certificates iptables nftables \
     && rm -rf /var/cache/apk/*
 
-COPY --from=builder /go/bin/hysteria /usr/local/bin/hysteria
+COPY --from=builder /out/aetheria /usr/local/bin/aetheria
 
-ENTRYPOINT ["hysteria"]
+WORKDIR /etc/aetheria
+ENTRYPOINT ["aetheria"]
+CMD ["server", "-c", "/etc/aetheria/server.yaml"]

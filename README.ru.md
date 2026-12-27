@@ -96,6 +96,18 @@ sudo ./aetheria quick-setup --preset webrtc --service
 curl -fsSL https://raw.githubusercontent.com/nxvr443/Aetheria/main/scripts/install.sh | sudo bash
 ```
 
+### Docker (`ghcr.io`)
+```bash
+# Запуск через Docker Compose (ожидает ./server.yaml и ./certs):
+docker compose up -d
+
+# Или напрямую:
+docker run -d --name aetheria --restart unless-stopped --network host \
+  -v $(pwd)/server.yaml:/etc/aetheria/server.yaml:ro \
+  -v $(pwd)/certs:/etc/aetheria/certs:ro \
+  ghcr.io/nxvr443/aetheria:latest
+```
+
 ---
 
 ## Документация

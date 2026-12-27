@@ -1,0 +1,10 @@
+services:
+  aetheria:
+    image: ghcr.io/nxvr443/aetheria:latest
+    container_name: aetheria
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./server.yaml:/etc/aetheria/server.yaml:ro
+      - ./certs:/etc/aetheria/certs:ro
+    command: ["server", "-c", "/etc/aetheria/server.yaml"]
