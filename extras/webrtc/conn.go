@@ -2595,6 +2595,7 @@ func (c *ServerPacketConn) feedDTLSPacket(raw []byte, addr net.Addr) {
 					dtls.SRTP_AEAD_AES_128_GCM,
 				),
 				dtls.WithFlightInterval(300*time.Millisecond),
+				dtls.WithMTU(1100),
 				dtls.WithServerHelloMessageHook(func(hello handshake.MessageServerHello) handshake.Message {
 					hello.Random = randomHandshakeRandom()
 					return &hello
@@ -3882,9 +3883,9 @@ func (c *ClientPacketConn) performHandshake(attemptCtx context.Context, addr net
 		return wErr
 	}
 
-	// RFC 8445 / RFC 8827 State Machine: wait briefly for STUN Binding Success before DTLS ClientHello,
-	// waking up in <1ms on loopback/LAN and retransmitting once after 50ms if delayed.
-	stunTimer := time.NewTimer(50 * time.Millisecond)
+	// RFC 8445 / RFC 8827 State Machine: wait for STUN Binding Success before DTLS ClientHello,
+	// waking up in <1ms on loopback/LAN and allowing cellular 4G/5G RTT before retransmitting.
+	stunTimer := time.NewTimer(250 * time.Millisecond)
 	stunConfirmed := false
 	select {
 	case <-ackCh:
@@ -3906,7 +3907,7 @@ func (c *ClientPacketConn) performHandshake(attemptCtx context.Context, addr net
 		if _, wErr := c.Conn.WriteTo(stunRaw, addr); wErr != nil {
 			return wErr
 		}
-		stunRetryTimer := time.NewTimer(60 * time.Millisecond)
+		stunRetryTimer := time.NewTimer(350 * time.Millisecond)
 		select {
 		case <-ackCh:
 		case stErr := <-errCh:
@@ -3980,6 +3981,7 @@ func (c *ClientPacketConn) performHandshake(attemptCtx context.Context, addr net
 		),
 		dtls.WithExtendedMasterSecret(dtls.RequestExtendedMasterSecret),
 		dtls.WithFlightInterval(300*time.Millisecond),
+		dtls.WithMTU(1100),
 		dtls.WithSRTPProtectionProfiles(
 			dtls.SRTP_AEAD_AES_128_GCM,
 		),
