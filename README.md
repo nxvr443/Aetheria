@@ -73,13 +73,14 @@ See [PROTOCOL.md](PROTOCOL.md) for the wire format, rate limits, and trust bound
 
 ## Quick Start (Server)
 
-### Build from source
+### Download prebuilt binary
 ```bash
-git clone https://github.com/nxvr443/Aetheria.git
-cd Aetheria
-
-go build -trimpath -ldflags="-s -w" -o aetheria ./app
+# Linux amd64 (swap amd64 for arm64 on ARM servers)
+curl -fSL -o aetheria https://github.com/nxvr443/Aetheria/releases/latest/download/aetheria-linux-amd64
+chmod +x aetheria
 ```
+
+Or build from source: `git clone https://github.com/nxvr443/Aetheria.git && cd Aetheria && go build -trimpath -ldflags="-s -w" -o aetheria ./app`
 
 ### Quick setup
 `quick-setup` detects the server's public IPv4, generates TLS certificates, writes `server.yaml`, prints an `aetheria://` URI, and renders a terminal QR code:
@@ -149,6 +150,24 @@ bot:
 - **Android ([`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A))**: Kotlin + Jetpack Compose client with gVisor TUN stack.
 - **Windows GUI ([`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W))**: Wails v2 desktop client with TUN, System Proxy, routing v2, and native per-process bypass (`tun.route.excludeProcess`).
 - **CLI**: Go binary built from this repository for Linux, Windows, and macOS.
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=nxvr443%2Faetheria&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=nxvr443/aetheria&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=nxvr443/aetheria&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=nxvr443/aetheria&type=date&legend=top-left" />
+ </picture>
+</a>
+
+---
+
+## Donate
+
+- **XMR (Monero):** `46Z6K6aZgXhJdA3bgZyX2UAQ6Pm3XeZHH5KSnDv8DAxdbEytJCpuYLdhcLT7S3k7h9P8bu4LeKSp2RprCNRfBwS9R3Xqvtp`
 
 ---
 

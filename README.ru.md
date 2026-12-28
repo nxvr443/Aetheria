@@ -73,13 +73,14 @@
 
 ## Быстрый старт (сервер)
 
-### Сборка из исходников
+### Скачать готовый бинарник
 ```bash
-git clone https://github.com/nxvr443/Aetheria.git
-cd Aetheria
-
-go build -trimpath -ldflags="-s -w" -o aetheria ./app
+# Linux amd64 (для ARM замените amd64 на arm64)
+curl -fSL -o aetheria https://github.com/nxvr443/Aetheria/releases/latest/download/aetheria-linux-amd64
+chmod +x aetheria
 ```
+
+Или собрать из исходников: `git clone https://github.com/nxvr443/Aetheria.git && cd Aetheria && go build -trimpath -ldflags="-s -w" -o aetheria ./app`
 
 ### Автоматическая настройка
 `quick-setup` определяет публичный IPv4, создаёт TLS-сертификаты, записывает `server.yaml`, выводит ссылку `aetheria://` и QR-код в терминале:
@@ -149,6 +150,24 @@ bot:
 - **Android ([`Aetheria-Client-A`](https://github.com/nxvr443/Aetheria-Client-A))**: Kotlin + Jetpack Compose с userspace TUN-стеком gVisor.
 - **Windows GUI ([`Aetheria-Client-W`](https://github.com/nxvr443/Aetheria-Client-W))**: десктопный клиент на Wails v2 с режимами TUN и системного прокси, маршрутизацией v2 и нативным обходом по процессу (`tun.route.excludeProcess`).
 - **CLI**: бинарник на Go из этого же репозитория для Linux, Windows и macOS.
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=nxvr443%2Faetheria&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=nxvr443/aetheria&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=nxvr443/aetheria&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=nxvr443/aetheria&type=date&legend=top-left" />
+ </picture>
+</a>
+
+---
+
+## Поддержать проект
+
+- **XMR (Monero):** `46Z6K6aZgXhJdA3bgZyX2UAQ6Pm3XeZHH5KSnDv8DAxdbEytJCpuYLdhcLT7S3k7h9P8bu4LeKSp2RprCNRfBwS9R3Xqvtp`
 
 ---
 
