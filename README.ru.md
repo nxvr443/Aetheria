@@ -167,6 +167,8 @@ bot:
 
 ## Поддержать проект
 
+- **USDT (TRC-20):** `TVi5b9ioysW1kfhqiCb3ReY1VWQzkzSzFs`
+- **USDT (TON):** `UQDL0nQNi9xhM1cCHO74zKY2mTitE61KFcYGGr4u22cPDDSq`
 - **XMR (Monero):** `46Z6K6aZgXhJdA3bgZyX2UAQ6Pm3XeZHH5KSnDv8DAxdbEytJCpuYLdhcLT7S3k7h9P8bu4LeKSp2RprCNRfBwS9R3Xqvtp`
 
 ---
