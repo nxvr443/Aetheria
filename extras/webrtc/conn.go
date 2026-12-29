@@ -2122,12 +2122,20 @@ const (
 	stunRateLimitPerSec  = 25
 )
 
+const migrationAliasGrace = 15 * time.Second
+
+type migrationAlias struct {
+	sess    *clientSession
+	untilNs int64
+}
+
 type ServerPacketConn struct {
 	Conn net.PacketConn
 
 	sessions     sync.Map // string (remote addr) -> *clientSession
 	dtlsDemuxes  sync.Map // string (remote addr) -> *dtlsSessionEntry
 	userSessions sync.Map // string (iceUsername) -> *clientSession
+	staleAliases sync.Map // string (old remote addr) -> migrationAlias
 	readBuf      []byte
 	readMutex    sync.Mutex
 
@@ -2480,6 +2488,12 @@ func (c *ServerPacketConn) mediaAndCleanupWorker() {
 							}
 						}
 					}
+				}
+				return true
+			})
+			c.staleAliases.Range(func(key, value interface{}) bool {
+				if alias, ok := value.(migrationAlias); ok && nowNano > alias.untilNs {
+					c.staleAliases.Delete(key)
 				}
 				return true
 			})
@@ -3016,25 +3030,48 @@ func (c *ServerPacketConn) sendWrappedRTP(p []byte, addr net.Addr, sess *clientS
 	return err
 }
 
+func (c *ServerPacketConn) lookupSessionForWrite(addrStr string, nowNs int64) (*clientSession, net.Addr) {
+	if val, ok := c.sessions.Load(addrStr); ok {
+		return val.(*clientSession), nil
+	}
+	if val, ok := c.staleAliases.Load(addrStr); ok {
+		alias := val.(migrationAlias)
+		if nowNs <= alias.untilNs && alias.sess != nil {
+			if box, ok := alias.sess.remoteAddr.Load().(remoteAddrBox); ok && box.addr != nil {
+				return alias.sess, box.addr
+			}
+			return alias.sess, nil
+		}
+		c.staleAliases.Delete(addrStr)
+	}
+	return nil, nil
+}
+
 func (c *ServerPacketConn) WriteTo(p []byte, addr net.Addr) (n int, err error) {
 	addrStr := addr.String()
-	sess := c.getOrCreateSession(addrStr)
+	sess, redirectAddr := c.lookupSessionForWrite(addrStr, c.now().UnixNano())
 	if sess == nil {
 		if c.strict {
-			return 0, errSRTPNotReady
+			// Avoid leaking orphan sessions or returning fatal WriteTo errors to quic-go
+			// for stale/pre-migration addresses.
+			return len(p), nil
 		}
 		return c.Conn.WriteTo(p, addr)
+	}
+	targetAddr := addr
+	if redirectAddr != nil {
+		targetAddr = redirectAddr
 	}
 
 	// If this client communicates via True WebRTC, wrap outgoing QUIC packet into padded RTP
 	if atomic.LoadUint32(&sess.mode) == uint32(modeWebRTCRTP) {
-		if err = c.sendWrappedRTP(p, addr, sess, len(p) == 0, false, nil, false, true); err == nil {
+		if err = c.sendWrappedRTP(p, targetAddr, sess, len(p) == 0, false, nil, false, true); err == nil {
 			return len(p), nil
 		}
 		return 0, err
 	}
 	if c.strict {
-		return 0, errSRTPNotReady
+		return len(p), nil
 	}
 
 	// Standard Hysteria 2 client: raw QUIC (only in non-strict dual-protocol mode)
@@ -3044,15 +3081,25 @@ func (c *ServerPacketConn) WriteTo(p []byte, addr net.Addr) (n int, err error) {
 // WriteToVideoSlice sends an explicit VP8 video slice packet for frame-accurate pacing tests or slicers.
 func (c *ServerPacketConn) WriteToVideoSlice(p []byte, addr net.Addr, marker bool, sameTS bool) (n int, err error) {
 	addrStr := addr.String()
-	sess := c.getOrCreateSession(addrStr)
+	sess, redirectAddr := c.lookupSessionForWrite(addrStr, c.now().UnixNano())
 	if sess == nil {
+		if c.strict {
+			return len(p), nil
+		}
 		return c.Conn.WriteTo(p, addr)
 	}
+	targetAddr := addr
+	if redirectAddr != nil {
+		targetAddr = redirectAddr
+	}
 	if atomic.LoadUint32(&sess.mode) == uint32(modeWebRTCRTP) {
-		if err = c.sendWrappedRTP(p, addr, sess, false, sameTS, &marker, false, true); err == nil {
+		if err = c.sendWrappedRTP(p, targetAddr, sess, false, sameTS, &marker, false, true); err == nil {
 			return len(p), nil
 		}
 		return 0, err
+	}
+	if c.strict {
+		return len(p), nil
 	}
 	return c.Conn.WriteTo(p, addr)
 }
@@ -3062,9 +3109,12 @@ func (c *ServerPacketConn) SendOpusKeepalive(addr net.Addr) error {
 	if addr == nil {
 		return nil
 	}
-	sess := c.getOrCreateSession(addr.String())
+	sess, redirectAddr := c.lookupSessionForWrite(addr.String(), c.now().UnixNano())
 	if sess == nil || atomic.LoadUint32(&sess.mode) != uint32(modeWebRTCRTP) {
 		return nil
+	}
+	if redirectAddr != nil {
+		addr = redirectAddr
 	}
 	return c.sendWrappedRTP(nil, addr, sess, true, false, nil, false, false)
 }
@@ -3074,9 +3124,12 @@ func (c *ServerPacketConn) SendVideoKeepalive(addr net.Addr) error {
 	if addr == nil {
 		return nil
 	}
-	sess := c.getOrCreateSession(addr.String())
+	sess, redirectAddr := c.lookupSessionForWrite(addr.String(), c.now().UnixNano())
 	if sess == nil || atomic.LoadUint32(&sess.mode) != uint32(modeWebRTCRTP) {
 		return nil
+	}
+	if redirectAddr != nil {
+		addr = redirectAddr
 	}
 	return c.sendWrappedRTP(nil, addr, sess, false, false, nil, true, false)
 }
@@ -3163,6 +3216,8 @@ func (c *ServerPacketConn) handleSTUNBindingRequest(raw []byte, addr net.Addr) (
 					atomic.StoreUint32(&existing.state, uint32(stateSignaled))
 
 					if oldAddrKey != addrKey {
+						nowNs := c.now().UnixNano()
+						c.staleAliases.Delete(addrKey)
 						if prev, loaded := c.sessions.Swap(addrKey, existing); !loaded {
 							atomic.AddInt64(&c.sessionCount, 1)
 						} else if prevSess, ok := prev.(*clientSession); ok && prevSess != existing {
@@ -3173,8 +3228,13 @@ func (c *ServerPacketConn) handleSTUNBindingRequest(raw []byte, addr net.Addr) (
 						}
 						if oldAddrKey != "" && c.sessions.CompareAndDelete(oldAddrKey, existing) {
 							atomic.AddInt64(&c.sessionCount, -1)
+							c.staleAliases.Store(oldAddrKey, migrationAlias{
+								sess:    existing,
+								untilNs: nowNs + int64(migrationAliasGrace),
+							})
 						}
 					} else {
+						c.staleAliases.Delete(addrKey)
 						c.sessions.Store(addrKey, existing)
 					}
 					c.bindSessionICEUser(existing, username)
