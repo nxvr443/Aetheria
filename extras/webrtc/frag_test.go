@@ -13,23 +13,52 @@ func TestSplitRTPPayload(t *testing.T) {
 	}
 
 	p1250 := make([]byte, 1250)
-	chunks := splitRTPPayload(p1250, maxRTPFragPayload)
-	if len(chunks) != 2 {
-		t.Fatalf("expected 2 chunks for 1250B, got %d", len(chunks))
+	for i := range p1250 {
+		p1250[i] = byte(i)
 	}
-	if len(chunks[0]) != 625 || len(chunks[1]) != 625 {
-		t.Fatalf("expected even 625/625 split, got %d/%d", len(chunks[0]), len(chunks[1]))
+	uniqueSizes := make(map[int]bool)
+	sawExtraSlice := false
+	for iter := 0; iter < 64; iter++ {
+		chunks := splitRTPPayload(p1250, maxRTPFragPayload)
+		if len(chunks) < 2 || len(chunks) > 3 {
+			t.Fatalf("expected 2 or 3 chunks for 1250B, got %d", len(chunks))
+		}
+		if len(chunks) == 3 {
+			sawExtraSlice = true
+		}
+		var joined []byte
+		for _, c := range chunks {
+			if len(c) < 1 || len(c) > maxRTPFragPayload {
+				t.Fatalf("chunk size %d out of bounds [1, %d]", len(c), maxRTPFragPayload)
+			}
+			uniqueSizes[len(c)] = true
+			joined = append(joined, c...)
+		}
+		if !bytes.Equal(joined, p1250) {
+			t.Fatalf("rejoined chunks mismatch original payload")
+		}
+	}
+	if len(uniqueSizes) < 6 {
+		t.Fatalf("expected varied chunk sizes to flatten histogram, got only %d unique sizes", len(uniqueSizes))
+	}
+	if !sawExtraSlice {
+		t.Fatalf("expected at least one 3-slice split across 64 iterations for 1250B")
 	}
 
 	p1350 := make([]byte, 1350)
-	chunks = splitRTPPayload(p1350, maxRTPFragPayload)
-	if len(chunks) != 3 {
-		t.Fatalf("expected 3 chunks for 1350B, got %d", len(chunks))
+	chunks := splitRTPPayload(p1350, maxRTPFragPayload)
+	if len(chunks) < 3 || len(chunks) > 4 {
+		t.Fatalf("expected 3 or 4 chunks for 1350B, got %d", len(chunks))
 	}
+	total := 0
 	for i, c := range chunks {
-		if len(c) != 450 {
-			t.Fatalf("chunk %d: expected 450B, got %dB", i, len(c))
+		if len(c) < 1 || len(c) > maxRTPFragPayload {
+			t.Fatalf("chunk %d: size %d out of bounds [1, %d]", i, len(c), maxRTPFragPayload)
 		}
+		total += len(c)
+	}
+	if total != len(p1350) {
+		t.Fatalf("expected total %dB, got %dB", len(p1350), total)
 	}
 }
 
@@ -41,15 +70,23 @@ func TestRTPFragReassembler(t *testing.T) {
 	orig := make([]byte, 1250)
 	_, _ = rand.Read(orig)
 	chunks := splitRTPPayload(orig, maxRTPFragPayload)
+	total := uint8(len(chunks))
 
-	// Out-of-order + duplicate chunk 1
-	if n, ok := r.push(dst, 7, 1, 2, chunks[1], now); ok || n != 0 {
+	// Out-of-order + duplicate final chunk
+	if n, ok := r.push(dst, 7, total-1, total, chunks[total-1], now); ok || n != 0 {
 		t.Fatalf("expected incomplete after first chunk, got n=%d ok=%v", n, ok)
 	}
-	if n, ok := r.push(dst, 7, 1, 2, chunks[1], now); ok || n != 0 {
+	if n, ok := r.push(dst, 7, total-1, total, chunks[total-1], now); ok || n != 0 {
 		t.Fatalf("expected duplicate chunk to remain incomplete, got n=%d ok=%v", n, ok)
 	}
-	n, ok := r.push(dst, 7, 0, 2, chunks[0], now)
+	var n int
+	var ok bool
+	for i := uint8(0); i < total-1; i++ {
+		n, ok = r.push(dst, 7, i, total, chunks[i], now)
+		if i < total-2 && (ok || n != 0) {
+			t.Fatalf("expected incomplete after chunk %d, got n=%d ok=%v", i, n, ok)
+		}
+	}
 	if !ok || n != len(orig) {
 		t.Fatalf("expected reassembled %dB, got n=%d ok=%v", len(orig), n, ok)
 	}
@@ -58,21 +95,22 @@ func TestRTPFragReassembler(t *testing.T) {
 	}
 
 	// TTL eviction
-	if _, ok := r.push(dst, 9, 0, 2, chunks[0], now); ok {
+	if _, ok := r.push(dst, 9, 0, total, chunks[0], now); ok {
 		t.Fatalf("expected incomplete")
 	}
 	expiredNow := now + int64(rtpFragTTL) + int64(time.Millisecond)
-	if _, ok := r.push(dst, 9, 1, 2, chunks[1], expiredNow); ok {
-		t.Fatalf("expected expired fragment group not to reassemble")
+	for i := uint8(1); i < total; i++ {
+		if _, ok := r.push(dst, 9, i, total, chunks[i], expiredNow); ok {
+			t.Fatalf("expected expired fragment group not to reassemble")
+		}
 	}
 
 	// Buffer too small
 	small := make([]byte, 100)
-	if _, ok := r.push(small, 11, 0, 2, chunks[0], expiredNow); ok {
-		t.Fatalf("expected incomplete")
-	}
-	if _, ok := r.push(small, 11, 1, 2, chunks[1], expiredNow); ok {
-		t.Fatalf("expected failure when dst is smaller than reassembled datagram")
+	for i := uint8(0); i < total; i++ {
+		if _, ok := r.push(small, 11, i, total, chunks[i], expiredNow); ok {
+			t.Fatalf("expected failure when dst is smaller than reassembled datagram")
+		}
 	}
 }
 
@@ -98,8 +136,8 @@ func TestVP8FragmentedSRTPRoundTrip(t *testing.T) {
 	orig := make([]byte, 1250)
 	_, _ = rand.Read(orig)
 	chunks := splitRTPPayload(orig, maxRTPFragPayload)
-	if len(chunks) != 2 {
-		t.Fatalf("expected 2 chunks, got %d", len(chunks))
+	if len(chunks) < 2 || len(chunks) > 3 {
+		t.Fatalf("expected 2 or 3 chunks, got %d", len(chunks))
 	}
 
 	now := time.Now()

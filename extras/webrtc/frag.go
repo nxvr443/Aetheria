@@ -16,6 +16,7 @@ const (
 	// into equal VP8 slices whose wire UDP lengths stay below ~680B (under the 689B
 	// DTLS ServerHello/Cert size verified to pass strict cellular paths).
 	maxRTPFragPayload = 640
+	minRTPFragPayload = 260
 	maxRTPFragCount   = 15
 	rtpFragHeaderLen  = 2 // [fragID, (fragIdx<<4)|fragTotal]
 
@@ -24,8 +25,10 @@ const (
 	rtpFragTTL           = 2 * time.Second
 )
 
-// splitRTPPayload splits p into evenly sized slices no larger than maxFrag.
-// Returns nil when no fragmentation is needed or when p exceeds maxFrag*maxRTPFragCount.
+// splitRTPPayload splits p into variable-sized slices no larger than maxFrag
+// to flatten the wire packet-size histogram while keeping every fragment under
+// the cellular MTU threshold. Returns nil when no fragmentation is needed or
+// when p exceeds maxFrag*maxRTPFragCount.
 func splitRTPPayload(p []byte, maxFrag int) [][]byte {
 	if maxFrag <= 0 || len(p) <= maxFrag {
 		return nil
@@ -34,14 +37,46 @@ func splitRTPPayload(p []byte, maxFrag int) [][]byte {
 	if nFrags < 2 || nFrags > maxRTPFragCount {
 		return nil
 	}
-	chunkSize := (len(p) + nFrags - 1) / nFrags
+	// Occasionally add an extra slice so repeated same-size QUIC datagrams do
+	// not cluster into a narrow packet-size band.
+	minFrag := minRTPFragPayload
+	if minFrag > maxFrag {
+		minFrag = maxFrag
+	}
+	if nFrags+1 <= maxRTPFragCount && len(p) >= (nFrags+1)*minFrag && randBoolPct(35) {
+		nFrags++
+	}
+
 	chunks := make([][]byte, 0, nFrags)
-	for off := 0; off < len(p); off += chunkSize {
-		end := off + chunkSize
-		if end > len(p) {
-			end = len(p)
+	remaining := len(p)
+	off := 0
+	for i := 0; i < nFrags; i++ {
+		left := nFrags - i - 1
+		if left == 0 {
+			chunks = append(chunks, p[off:])
+			break
 		}
-		chunks = append(chunks, p[off:end])
+		lo := remaining - left*maxFrag
+		if lo < minFrag && remaining-minFrag >= left {
+			lo = minFrag
+		}
+		if lo < 1 {
+			lo = 1
+		}
+		hi := remaining - left*minFrag
+		if hi > maxFrag {
+			hi = maxFrag
+		}
+		if hi < lo {
+			hi = remaining - left
+			if hi > maxFrag {
+				hi = maxFrag
+			}
+		}
+		sz := randRange(lo, hi)
+		chunks = append(chunks, p[off:off+sz])
+		off += sz
+		remaining -= sz
 	}
 	return chunks
 }
