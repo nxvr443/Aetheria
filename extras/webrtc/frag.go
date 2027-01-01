@@ -15,7 +15,7 @@ const (
 	// maxRTPFragPayload splits large QUIC datagrams (e.g. 1200-1350B QUIC Initial)
 	// into equal VP8 slices whose wire UDP lengths stay below ~680B (under the 689B
 	// DTLS ServerHello/Cert size verified to pass strict cellular paths).
-	maxRTPFragPayload = 640
+	maxRTPFragPayload = 639
 	minRTPFragPayload = 260
 	maxRTPFragCount   = 15
 	rtpFragHeaderLen  = 2 // [fragID, (fragIdx<<4)|fragTotal]

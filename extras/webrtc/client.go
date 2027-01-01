@@ -357,6 +357,7 @@ func (c *ClientPacketConn) keepaliveWorker() {
 				}
 			}
 			if lastActive != 0 && c.sched.shouldSendVideoKeepalive(nowNs, isActive) {
+				c.sched.activeCoverLevel(&c.media, nowNs)
 				if err := c.sendWrappedRTP(nil, rAddr, false, false, nil, true, false); errors.Is(err, net.ErrClosed) {
 					return
 				}
@@ -545,6 +546,7 @@ func (c *ClientPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) 
 			}
 			if payloadLen > 0 {
 				atomic.StoreInt64(&c.lastActivityNano, nowNs)
+				c.sched.recordRXBytes(&c.media, payloadLen, nowNs)
 			}
 			peerTS := binary.BigEndian.Uint32(raw[4:8])
 			queued := c.media.recordPeerRTP(peerSSRC, peerSeq, peerTS, isVideo, raw, now)

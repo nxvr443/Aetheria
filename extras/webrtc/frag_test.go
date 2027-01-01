@@ -144,34 +144,49 @@ func TestVP8FragmentedSRTPRoundTrip(t *testing.T) {
 	nowNs := now.UnixNano()
 	dst := make([]byte, 2048)
 
-	for i, chunk := range chunks {
-		buf := make([]byte, 1500)
-		marker := i == len(chunks)-1
-		sameTS := i > 0
-		meta := [2]byte{42, (uint8(i) << 4) | uint8(len(chunks))}
-		n := wrapMediaPacketWithMeta(buf, chunk, &txMedia, now, false, sameTS, &marker, false, &meta, tx)
-		if n <= 0 {
-			t.Fatalf("wrap chunk %d failed", i)
+	sawPadded := false
+	for iter := 0; iter < 32; iter++ {
+		_, _ = rand.Read(orig)
+		chunks = splitRTPPayload(orig, maxRTPFragPayload)
+		if len(chunks) < 2 || len(chunks) > 3 {
+			t.Fatalf("expected 2 or 3 chunks, got %d", len(chunks))
 		}
-		if n >= 689 {
-			t.Fatalf("chunk %d wire UDP length %d >= 689B (Vodafone safe limit)", i, n)
-		}
+		fragID := uint8(iter + 1)
+		for i, chunk := range chunks {
+			buf := make([]byte, 1500)
+			marker := i == len(chunks)-1
+			sameTS := i > 0
+			meta := [2]byte{fragID, (uint8(i) << 4) | uint8(len(chunks))}
+			n := wrapMediaPacketWithMeta(buf, chunk, &txMedia, now, false, sameTS, &marker, false, &meta, tx)
+			if n <= 0 {
+				t.Fatalf("wrap chunk %d failed", i)
+			}
+			if n >= 689 {
+				t.Fatalf("chunk %d wire UDP length %d >= 689B (Vodafone safe limit)", i, n)
+			}
+			if (buf[0] & rtpFlagPadding) != 0 {
+				sawPadded = true
+			}
 
-		decLen, _, _, ok := unwrapRTPPacketWithFrag(dst, buf[:n], rx, nil, &rxMedia.fragReasm, nowNs, 0)
-		if !ok {
-			t.Fatalf("unwrap chunk %d failed", i)
+			decLen, _, _, ok := unwrapRTPPacketWithFrag(dst, buf[:n], rx, nil, &rxMedia.fragReasm, nowNs, 0)
+			if !ok {
+				t.Fatalf("unwrap chunk %d failed", i)
+			}
+			if i < len(chunks)-1 {
+				if decLen != 0 {
+					t.Fatalf("expected 0B before final fragment, got %dB", decLen)
+				}
+			} else {
+				if decLen != len(orig) {
+					t.Fatalf("expected %dB after final fragment, got %dB", len(orig), decLen)
+				}
+				if !bytes.Equal(dst[:decLen], orig) {
+					t.Fatalf("round-trip payload mismatch")
+				}
+			}
 		}
-		if i < len(chunks)-1 {
-			if decLen != 0 {
-				t.Fatalf("expected 0B before final fragment, got %dB", decLen)
-			}
-		} else {
-			if decLen != len(orig) {
-				t.Fatalf("expected %dB after final fragment, got %dB", len(orig), decLen)
-			}
-			if !bytes.Equal(dst[:decLen], orig) {
-				t.Fatalf("round-trip payload mismatch")
-			}
-		}
+	}
+	if !sawPadded {
+		t.Fatalf("expected at least one fragment with RFC 3550 padding enabled across 32 frames")
 	}
 }
