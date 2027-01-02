@@ -405,7 +405,10 @@ func wrapAndSendRTP(conn net.PacketConn, addr net.Addr, p []byte, media *rtpMedi
 		if chunks := splitRTPPayload(p, maxRTPFragPayload); len(chunks) >= 2 {
 			fragID := uint8(atomic.AddUint32(&media.fragSeq, 1))
 			total := uint8(len(chunks))
-			var lastErr error
+			var bufPtrsArr [maxRTPFragCount]*[]byte
+			var pktsArr [maxRTPFragCount][]byte
+			bufPtrs := bufPtrsArr[:0]
+			pkts := pktsArr[:0]
 			lastMarker := false
 			for i, chunk := range chunks {
 				sliceSameTS := i > 0
@@ -415,19 +418,23 @@ func wrapAndSendRTP(conn net.PacketConn, addr net.Addr, p []byte, media *rtpMedi
 				wrappedLen := wrapMediaPacketWithMeta(buf, chunk, media, now, false, sliceSameTS, nil, false, &fragMeta, tx)
 				if wrappedLen <= 0 {
 					rtpBufferPool.Put(bufPtr)
+					for _, bp := range bufPtrs {
+						rtpBufferPool.Put(bp)
+					}
 					return false, false, errSRTPNotReady
 				}
 				lastMarker = wrappedLen > 1 && (buf[1]&0x80) != 0
-				_, err := conn.WriteTo(buf[:wrappedLen], addr)
-				rtpBufferPool.Put(bufPtr)
-				if err != nil {
-					lastErr = err
-				}
+				bufPtrs = append(bufPtrs, bufPtr)
+				pkts = append(pkts, buf[:wrappedLen])
 			}
-			if lastErr == nil && sched != nil {
+			err := writePacketBatch(conn, pkts, addr)
+			for _, bp := range bufPtrs {
+				rtpBufferPool.Put(bp)
+			}
+			if err == nil && sched != nil {
 				atomic.StoreInt64(&sched.lastVideoTxNano, now.UnixNano())
 			}
-			return true, lastMarker, lastErr
+			return true, lastMarker, err
 		}
 	}
 	bufPtr := rtpBufferPool.Get().(*[]byte)
